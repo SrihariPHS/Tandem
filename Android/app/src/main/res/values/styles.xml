@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.Tandem" parent="Theme.Material3.Dark.NoActionBar">
-        <item name="colorPrimary">#64E4CE</item>
+        <item name="colorPrimary">#84E3CD</item>
         <item name="colorOnPrimary">#092724</item>
-        <item name="colorSurface">#1C2533</item>
-        <item name="android:windowBackground">#0F1621</item>
+        <item name="colorSurface">#23252E</item>
+        <item name="android:windowBackground">#15161D</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
     </style>

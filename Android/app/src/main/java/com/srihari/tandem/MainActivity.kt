@@ -109,26 +109,29 @@ class MainActivity : Activity() {
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             setPadding(0, dp(8), 0, dp(20))
         })
-        val (mac, actions) = card("Mac display")
+        val (mac, actions) = card("Mac screen")
         actions.addView(TextView(this).apply {
-            text = "Open Share this Mac in Tandem, then connect here over USB or a trusted network."
+            text = "Choose Share this Mac on your computer, then connect over USB or a trusted network."
             textSize = 15f
             setPadding(0, 0, 0, dp(12))
         })
         actions.addView(MaterialButton(this).apply {
             text = "View a Mac"
+            minimumHeight = dp(52)
+            cornerRadius = dp(16)
+            setIconResource(android.R.drawable.ic_menu_view)
             setOnClickListener {
                 startActivity(Intent(this@MainActivity, com.srihari.tandem.viewer.ViewerActivity::class.java))
             }
         })
         column.addView(mac)
         column.addView(TextView(this).apply {
-            text = "Phone access"
+            text = "Share this phone"
             textSize = 23f
             setPadding(0, dp(16), 0, dp(6))
         })
         column.addView(TextView(this).apply {
-            text = "USB mirroring works from your Mac. Pair below only to give your Mac’s agent access over the network."
+            text = "For USB mirroring, plug into your Mac. Pair only if you want to allow agent access over the network."
             textSize = 14f
             setPadding(0, 0, 0, dp(16))
         })
@@ -146,17 +149,26 @@ class MainActivity : Activity() {
         column.addView(broadcast)
         // Opens the Tandem web app on the paired Mac: see and control every computer from the phone.
         computers = MaterialButton(this).apply {
-            text = "Use your computers"
+            text = "All devices"
             setOnClickListener {
                 val host = RelayClient.latestStatus.host
                 startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("http://${if (':' in host) "[$host]" else host}:48480/")))
             }
         }
-        column.addView(computers)
+        actions.addView(computers)
         if (!settings.isConfigured()) column.addView(pairCard())
         column.addView(statusCard())
         if (settings.isConfigured()) column.addView(pairCard())
-        column.addView(connectionCard())
+        val advanced = connectionCard().apply { visibility = View.GONE }
+        column.addView(MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = "Manual connection"
+            setOnClickListener {
+                val opening = advanced.visibility == View.GONE
+                advanced.visibility = if (opening) View.VISIBLE else View.GONE
+                text = if (opening) "Hide manual connection" else "Manual connection"
+            }
+        })
+        column.addView(advanced)
         column.addView(permissionsCard())
         column.addView(grantCard())
         return ScrollView(this).apply { fitsSystemWindows = true; addView(column) }
@@ -165,12 +177,14 @@ class MainActivity : Activity() {
     private fun card(title: String? = null): Pair<MaterialCardView, LinearLayout> {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(16), dp(16), dp(16))
+            setPadding(dp(20), dp(20), dp(20), dp(20))
         }
         val card = MaterialCardView(this).apply {
-            radius = dp(16).toFloat()
-            cardElevation = dp(1).toFloat()
-            strokeWidth = 0
+            radius = dp(22).toFloat()
+            cardElevation = dp(4).toFloat()
+            setCardBackgroundColor(0xFF23252E.toInt())
+            strokeWidth = dp(1)
+            strokeColor = 0x18FFFFFF
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -180,7 +194,8 @@ class MainActivity : Activity() {
         if (title != null) {
             content.addView(TextView(this).apply {
                 text = title
-                textSize = 17f
+                textSize = 18f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
                 setPadding(0, 0, 0, dp(10))
             })
         }
@@ -271,7 +286,7 @@ class MainActivity : Activity() {
     }
 
     private fun pairCard(): View {
-        val (card, content) = card("Pair automatically")
+        val (card, content) = card("Pair with a Mac")
         content.addView(TextView(this).apply {
             text = "Choose Agent access in Tandem on your Mac. Start the relay and enter its six digits here on the same network."
             textSize = 13f

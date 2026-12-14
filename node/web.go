@@ -121,38 +121,33 @@ func (s *Server) Routes() http.Handler {
 			"web": s.webPort, "host": port, "hostError": herr, "phoneSetup": s.phones.Ready()})
 	}))
 	mux.HandleFunc("POST /api/peers", s.guard(func(w http.ResponseWriter, r *http.Request) {
-		var m Manual
-		json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&m)
-		m.Addr = strings.TrimSpace(m.Addr)
-		if _, _, err := net.SplitHostPort(m.Addr); err != nil {
-			m.Addr = net.JoinHostPort(m.Addr, "47474")
+		var input struct {
+			Addr   string
+			Direct bool
 		}
-		if m.Name == "" {
-			m.Name, _, _ = net.SplitHostPort(m.Addr)
-		}
-		s.cfgMu.Lock()
-		s.cfg.Peers = append(s.cfg.Peers, m)
-		err := s.cfg.Save()
-		s.cfgMu.Unlock()
-		if err != nil {
-			http.Error(w, err.Error(), 500)
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input) != nil || strings.TrimSpace(input.Addr) == "" {
+			http.Error(w, "Enter a device address.", 400)
 			return
 		}
-		w.WriteHeader(http.StatusNoContent)
+		m := Manual{Addr: strings.TrimSpace(input.Addr)}
+		if input.Direct {
+			var err error
+			m, err = s.identify(r.Context(), m.Addr)
+			if err != nil {
+				http.Error(w, err.Error(), 400)
+				return
+			}
+		} else {
+			if _, _, err := net.SplitHostPort(m.Addr); err != nil {
+				m.Addr = net.JoinHostPort(m.Addr, "47474")
+			}
+			m.Name, _, _ = net.SplitHostPort(m.Addr)
+		}
+		s.updatePeers(w, m.Addr, &m)
 	}))
 	mux.HandleFunc("DELETE /api/peers", s.guard(func(w http.ResponseWriter, r *http.Request) {
 		addr := r.URL.Query().Get("addr")
-		s.cfgMu.Lock()
-		kept := s.cfg.Peers[:0]
-		for _, p := range s.cfg.Peers {
-			if p.Addr != addr {
-				kept = append(kept, p)
-			}
-		}
-		s.cfg.Peers = kept
-		s.cfg.Save()
-		s.cfgMu.Unlock()
-		w.WriteHeader(http.StatusNoContent)
+		s.updatePeers(w, addr, nil)
 	}))
 	mux.HandleFunc("GET /ws/view", s.guard(s.view))
 	mux.HandleFunc("GET /api/prove", s.guard(s.prove))
@@ -214,11 +209,28 @@ func (s *Server) devices(w http.ResponseWriter, r *http.Request) {
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	hint := keyHint(s.cfg.Key)
-	for _, b := range s.disc.List() {
+	peers := s.savedPeers()
+	beacons := s.disc.List()
+	pinned := map[string]string{}
+	for _, m := range peers {
+		if m.NodeID == "" {
+			all = append(all, Device{ID: "host:" + m.Addr, Kind: "screen", Name: m.Name, OS: "mac", Manual: m.Addr})
+			continue
+		}
+		pinned[m.NodeID] = m.Addr
+		beacons = append(beacons, Beacon{ID: m.NodeID, Name: m.Name, OS: m.OS, Addr: m.Addr, Web: 48480, Hint: hint})
+	}
+	for _, b := range beacons {
+		manual := pinned[b.ID]
+		if manual != "" && (manual != b.Addr || !b.Seen.IsZero()) {
+			continue
+		}
 		b := b
 		if b.Hint != hint {
+			mu.Lock()
 			all = append(all, Device{ID: "screen:" + b.ID, Kind: "screen", Name: b.Name, OS: b.OS,
 				Status: "Uses a different key. Run: tandem-node join <your key>"})
+			mu.Unlock()
 			continue
 		}
 		wg.Add(1)
@@ -227,12 +239,15 @@ func (s *Server) devices(w http.ResponseWriter, r *http.Request) {
 			devs, err := s.peerDevices(r.Context(), b)
 			mu.Lock()
 			defer mu.Unlock()
-			if err != nil {
-				all = append(all, Device{ID: "screen:" + b.ID, Kind: "screen", Name: b.Name, OS: b.OS, Status: "Not responding"})
+			if err != nil || (manual != "" && (len(devs) == 0 || devs[0].ID != "screen:"+b.ID)) {
+				all = append(all, Device{Manual: manual, ID: "screen:" + b.ID, Kind: "screen", Name: b.Name, OS: b.OS, Status: "Not responding"})
 				return
 			}
 			for _, d := range devs {
 				d.Self = false
+				if d.Kind == "screen" {
+					d.Manual = manual
+				}
 				if d.Kind == "phone" {
 					d.ID += "@" + b.ID
 				}
@@ -241,11 +256,6 @@ func (s *Server) devices(w http.ResponseWriter, r *http.Request) {
 		}()
 	}
 	wg.Wait()
-	s.cfgMu.Lock()
-	for _, m := range s.cfg.Peers {
-		all = append(all, Device{ID: "host:" + m.Addr, Kind: "screen", Name: m.Name, OS: "mac", Manual: m.Addr})
-	}
-	s.cfgMu.Unlock()
 	writeJSON(w, all)
 }
 
@@ -353,6 +363,11 @@ func (s *Server) resolve(target string) (Stream, error) {
 	case "phone":
 		serial, node, remote := strings.Cut(rest, "@")
 		if remote {
+			if validSerial(serial) {
+				if stream := s.directStream(node, "phone:"+serial); stream != nil {
+					return stream, nil
+				}
+			}
 			b, ok := s.disc.Find(node)
 			if !ok {
 				return nil, errors.New("That computer went offline.")
@@ -375,6 +390,9 @@ func (s *Server) resolve(target string) (Stream, error) {
 			}
 			return &hostStream{addr: net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), key: s.cfg.Key, node: s.host != nil}, nil
 		}
+		if stream := s.directStream(rest, target); stream != nil {
+			return stream, nil
+		}
 		b, ok := s.disc.Find(rest)
 		if !ok {
 			return nil, errors.New("That computer went offline.")
@@ -388,7 +406,7 @@ func (s *Server) resolve(target string) (Stream, error) {
 		s.cfgMu.Lock()
 		defer s.cfgMu.Unlock()
 		for _, m := range s.cfg.Peers {
-			if m.Addr == rest {
+			if m.NodeID == "" && m.Addr == rest {
 				return &hostStream{addr: m.Addr, key: s.cfg.Key}, nil
 			}
 		}
@@ -549,7 +567,7 @@ func (p *phoneStream) Run(ctx context.Context, out chan<- wsMsg) error {
 				if v.err != nil {
 					return v.err
 				}
-				return errors.New("The phone disconnected.")
+				return errors.New("The remote device disconnected.")
 			}
 			msg := make([]byte, 9+len(au.Data))
 			msg[0] = msgFrameDelta
@@ -595,7 +613,7 @@ func (p *proxyStream) Run(ctx context.Context, out chan<- wsMsg) error {
 	defer cancel()
 	c, _, err := websocket.Dial(dctx, p.url, &websocket.DialOptions{HTTPHeader: http.Header{"X-Tandem-Auth": {nodeAuth(p.key, p.addr)}}})
 	if err != nil {
-		return errors.New("Can't reach the computer this phone is plugged into.")
+		return errors.New("Can’t reach the paired computer.")
 	}
 	defer c.CloseNow()
 	c.SetReadLimit(32 << 20)
@@ -605,7 +623,7 @@ func (p *proxyStream) Run(ctx context.Context, out chan<- wsMsg) error {
 	for {
 		typ, data, err := c.Read(ctx)
 		if err != nil {
-			return errors.New("The phone disconnected.")
+			return errors.New("The remote device disconnected.")
 		}
 		select {
 		case out <- wsMsg{text: typ == websocket.MessageText, data: data}:

@@ -84,16 +84,31 @@ function goHome() {
   pollTimer = setInterval(() => document.visibilityState === "visible" && !$("#home").hidden && refresh(), 4000);
 }
 
+let refreshing = false;
 async function refresh() {
+  if (refreshing || $("#home").hidden) return;
+  refreshing = true;
   let devices;
   try {
-    devices = await api("/api/devices");
+    devices = await api("/api/devices", { signal: AbortSignal.timeout(6500) });
+    devices.sort((a, b) => a.id.localeCompare(b.id));
+    if ($("#home").hidden) return;
   } catch (e) {
+    if ($("#home").hidden) return;
     if (e.auth) return show("login");
+    $("#sub").textContent = "Can’t reach Tandem. Checking again automatically…";
+    $("#grid").inert = true;
+    lastDevices = "";
+    return;
+  } finally {
+    refreshing = false;
+  }
+  $("#grid").inert = false;
+  const json = JSON.stringify(devices);
+  if (json === lastDevices) {
+    remember(devices);
     return;
   }
-  const json = JSON.stringify(devices);
-  if (json === lastDevices) return;
   lastDevices = json;
   render(devices);
 }
@@ -147,11 +162,11 @@ function render(list) {
   if (!devices.length) {
     grid.innerHTML = '<div class="empty">No devices yet. Choose <b>Add a device</b> to connect one.</div>';
   }
-  devices.forEach((d, i) => {
+  devices.forEach((d) => {
     const card = document.createElement("button");
     card.className = "device";
     card.dataset.kind = d.kind;
-    card.style.animationDelay = Math.min(i * 35, 210) + "ms";
+
     const selfHere = d.self && d.kind === "screen" && viewingHere;
     const unavailable = !!d.status || selfHere || d.offline;
     card.disabled = unavailable;
@@ -184,8 +199,10 @@ function render(list) {
       rm.addEventListener("click", async (e) => {
         e.stopPropagation();
         if (d.offline) return forget(d.id);
-        await api("/api/peers?addr=" + encodeURIComponent(d.manual), { method: "DELETE" });
-        refresh();
+        try {
+          await api("/api/peers?addr=" + encodeURIComponent(d.manual), { method: "DELETE" });
+          forget(d.id);
+        } catch { toast("Couldn’t remove the device. Try again."); }
       });
       card.append(rm);
       card.disabled = false;
@@ -193,8 +210,8 @@ function render(list) {
     }
     grid.append(card);
   });
-  const count = devices.filter((d) => !d.status && !d.offline).length;
-  $("#sub").textContent = count ? "Open any device to see and control it." : "Nothing is ready yet.";
+  const count = devices.filter((d) => !d.status && !d.offline && !(viewingHere && d.self && d.kind === "screen")).length;
+  $("#sub").textContent = count ? `${count} ${count === 1 ? "device" : "devices"} available to open` : "No remote devices available. Add one or wake a paired computer.";
   $("#hint").textContent = info && info.phoneSetup && !devices.some((d) => d.kind === "phone") ? info.phoneSetup : "";
 }
 
@@ -206,6 +223,7 @@ function esc(s) {
 
 $("#add-open").addEventListener("click", async () => {
   $("#add").showModal();
+  $("#address-error").textContent = "";
   try {
     const c = await api("/api/install");
     $("#cmd-unix").textContent = c.available ? c.unix : "Open Tandem on your Mac to get installers.";
@@ -229,15 +247,20 @@ document.querySelectorAll("[data-copy]").forEach((b) => b.addEventListener("clic
 }));
 $("#add-save").addEventListener("click", async () => {
   const addr = $("#add-addr").value.trim();
-  if (!addr) return;
+  if (!addr) return $("#add-addr").focus();
+  $("#address-error").textContent = "";
+  $("#add-save").disabled = true;
   try {
-    await api("/api/peers", { method: "POST", body: JSON.stringify({ addr }), headers: { "Content-Type": "application/json" } });
+    await api("/api/peers", { method: "POST", body: JSON.stringify({ addr, direct: !$("#legacy").checked }), headers: { "Content-Type": "application/json" } });
     $("#add-addr").value = "";
+    $("#legacy").checked = false;
     $("#add").close();
     toast("Added " + addr);
     refresh();
   } catch (e) {
-    toast(e.message);
+    $("#address-error").textContent = e.message;
+  } finally {
+    $("#add-save").disabled = false;
   }
 });
 
@@ -332,7 +355,11 @@ function connect() {
   ws.binaryType = "arraybuffer";
   viewer.ws = ws;
   let failure = "";
+  const timeout = setTimeout(() => {
+    if (viewer.ws === ws && !viewer.gotKey) ws.close();
+  }, 12000);
   ws.onmessage = (e) => {
+    if (viewer.ws !== ws) return;
     if (typeof e.data === "string") {
       const m = JSON.parse(e.data);
       if (m.t === "ready") {
@@ -342,14 +369,19 @@ function connect() {
       return;
     }
     frame(new Uint8Array(e.data));
+    if (viewer.gotKey) clearTimeout(timeout);
   };
   ws.onclose = () => {
+    clearTimeout(timeout);
     if (viewer.closing || viewer.ws !== ws) return;
-    if (!failure && viewer.gotKey && viewer.retries < 4) {
+    const interrupted = !failure || failure === "Disconnected" || failure === "The remote device disconnected." || failure === "That computer went offline.";
+    if (interrupted && (viewer.gotKey || viewer.retries > 0) && viewer.retries < 5) {
+      veil("Reconnecting…");
       viewer.retries++;
-      setTimeout(() => viewer.ws === ws && connect(), 600 * viewer.retries);
+      setTimeout(() => viewer.ws === ws && connect(), Math.min(600 * 2 ** (viewer.retries - 1), 5000));
       return;
     }
+    viewer.retries = 0;
     veil(failure || "Connection lost.", true);
   };
 }
@@ -810,4 +842,16 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 
+function resume() {
+  if (document.hidden) return;
+  if (!$("#home").hidden) refresh();
+  else if (!$("#viewer").hidden && !viewer.closing && viewer.ws?.readyState === WebSocket.CLOSED && viewer.retries > 0) {
+    viewer.retries = 1;
+    connect();
+  }
+}
+window.addEventListener("online", resume);
+window.addEventListener("pageshow", resume);
+document.addEventListener("visibilitychange", resume);
+$("#refresh").addEventListener("click", refresh);
 boot();

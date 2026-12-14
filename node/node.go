@@ -27,8 +27,10 @@ type Config struct {
 }
 
 type Manual struct {
-	Name string `json:"name"`
-	Addr string `json:"addr"` // host:port of a MiniCast/Tandem screen host
+	NodeID string `json:"nodeID,omitempty"`
+	OS     string `json:"os,omitempty"`
+	Name   string `json:"name"`
+	Addr   string `json:"addr"` // host:port of a MiniCast/Tandem screen host
 }
 
 func configPath() string {

@@ -37,11 +37,18 @@ enum Destination: Hashable { case phone, wireless, viewer, share, access }
         if let selected { return devices.first { $0.serial == selected } }
         return devices.first(where: { $0.isUsable && $0.transport == .usb }) ?? devices.first(where: \.isUsable) ?? devices.first
     }
-    var device: AndroidDevice? { Self.preferred(devices, selected: serial) }
+    var device: AndroidDevice? { recovering ? nil : Self.preferred(devices, selected: serial) }
     var wired: [AndroidDevice] { devices.filter { $0.isUsable && $0.transport == .usb } }
+    // Only a previously live USB session may resume, and only on the same phone.
+    @Published private(set) var recovery: USBRecovery?
+    var recovering: Bool { recovery?.deadline != nil }
+    func stopMirror() {
+        recovery = nil
+        phone.disconnect()
+    }
     func select(_ next: Destination, device: AndroidDevice? = nil) {
         if page != next || (device != nil && serial != device?.serial) {
-            phone.disconnect()
+            stopMirror()
             viewer.disconnect()
             message = ""
         }
@@ -64,6 +71,25 @@ enum Destination: Hashable { case phone, wireless, viewer, share, access }
                usb.succeeded, let index = found.firstIndex(where: { $0.serial == usb.stdout.trimmingCharacters(in:.whitespacesAndNewlines) }) {
                 found[index].transport = .usb
             }
+            if var intent = recovery {
+                let available = found.contains { $0.serial == intent.serial && $0.isUsable && $0.transport == .usb }
+                let action = intent.update(available:available, now:Date())
+                switch action {
+                case .wait:
+                    recovery = intent
+                    serial = intent.serial
+                case .resume:
+                    recovery = nil
+                    serial = intent.serial
+                    if let adb, let scrcpy {
+                        phone.connect(serial:intent.serial, adb:adb, scrcpy:scrcpy, maxSize:quality)
+                    }
+                case .expire:
+                    recovery = nil
+                    serial = nil
+                case .none: break
+                }
+            }
             devices = found
             issue = nil
             if !wired.contains(where: { $0.serial == sharing.serial }), sharing.serial != nil {
@@ -73,7 +99,7 @@ enum Destination: Hashable { case phone, wireless, viewer, share, access }
             if device?.isUsable != true {
                 if phone.connected || phone.connecting { phone.disconnect() }
                 details = nil
-                if found.isEmpty { serial = nil }
+                if !recovering && (found.isEmpty || device == nil) { serial = nil }
             }
             guard let d = device, d.isUsable else { return }
             serial = d.serial
@@ -83,7 +109,12 @@ enum Destination: Hashable { case phone, wireless, viewer, share, access }
             }
         } catch { issue = error.localizedDescription }
     }
+    func mirrorBecameLive() {
+        guard let d = device, d.transport == .usb, phone.connected else { return }
+        recovery = USBRecovery(serial:d.serial)
+    }
     func startMirror() {
+        recovery = nil
         guard let d = device, d.isUsable, let adb, let scrcpy else { return }
         phone.connect(serial: d.serial, adb: adb, scrcpy: scrcpy, maxSize: quality)
     }
@@ -136,7 +167,7 @@ enum Destination: Hashable { case phone, wireless, viewer, share, access }
         Task { await sharing.close() }
     }
     func shutdown() async {
-        phone.disconnect()
+        stopMirror()
         viewer.disconnect()
         relay.stop()
         host.stop()
@@ -320,4 +351,20 @@ final class ScreenView: NSView {
     }
     required init?(coder: NSCoder) { nil }
     override func makeBackingLayer() -> CALayer { display }
+}
+
+
+struct USBRecovery {
+    enum Action { case none, wait, resume, expire }
+    let serial: String
+    private(set) var deadline: Date?
+    mutating func update(available: Bool, now: Date) -> Action {
+        if let deadline {
+            if now >= deadline { return .expire }
+            return available ? .resume : .wait
+        }
+        if available { return .none }
+        deadline = now.addingTimeInterval(60)
+        return .wait
+    }
 }

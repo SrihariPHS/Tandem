@@ -29,7 +29,8 @@ final class CompanionTests: XCTestCase {
         XCTAssertTrue(token.allSatisfy { $0.isHexDigit })
         XCTAssertNotEqual(token, CompanionJSON.token())
         XCTAssertTrue(CompanionJSON.secureEquals(token, token))
-        XCTAssertFalse(CompanionJSON.secureEquals(token, "0\(token.dropFirst())"))
+        let other = (token.first == "0" ? "1" : "0") + token.dropFirst()
+        XCTAssertFalse(CompanionJSON.secureEquals(token, other))
     }
 
     func testSecureEqualsHandlesDifferentLengths() {

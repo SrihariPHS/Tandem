@@ -16,7 +16,11 @@ struct SetupPage<Content:View>: View {
                 Text(summary).foregroundStyle(Color.muted).font(.system(size:15)).lineSpacing(4).fixedSize(horizontal:false,vertical:true)
                 Divider().padding(.vertical,5)
                 content()
-            }.frame(maxWidth:494,alignment:.leading).padding(.horizontal,44).padding(.vertical,56)
+            }.frame(maxWidth:494,alignment:.leading).padding(32)
+                .background(LinearGradient(colors:[Color.rail,Color.night],startPoint:.top,endPoint:.bottom),in:RoundedRectangle(cornerRadius:26))
+                .overlay(RoundedRectangle(cornerRadius:26).strokeBorder(.white.opacity(0.085)))
+                .shadow(color:.black.opacity(0.19),radius:18,y:10)
+                .padding(.horizontal,30).padding(.vertical,40)
                 .frame(maxWidth:.infinity,alignment:.center)
                 .textFieldStyle(.roundedBorder).controlSize(.large)
         }.scrollBounceBehavior(.basedOnSize)
@@ -33,7 +37,7 @@ struct WirelessPage: View {
     @State private var status = ""
     @State private var busy = false
     var body: some View {
-        SetupPage(title:"Add wireless phone",symbol:"wifi",summary:"On Android, open Developer options → Wireless debugging. Use the pairing code once, then connect with the separate port on the main Wireless debugging screen.") {
+        SetupPage(title:"Connect over Wi-Fi",symbol:"wifi",summary:"On Android, open Developer options → Wireless debugging. Use the pairing code once, then connect with the separate port on the main Wireless debugging screen.") {
             HStack {
                 TextField("Phone IP or Tailscale name",text:$address)
                 Button("Find nearby") { discover() }.buttonStyle(ActionStyle())

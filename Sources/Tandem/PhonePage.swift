@@ -28,7 +28,7 @@ struct PhonePage: View {
                         if phone.recording { Label("Recording",systemImage:"record.circle").foregroundStyle(.red) }
                         Button { expanded.toggle() } label: { Image(systemName:"sidebar.right").font(.title3) }
                             .buttonStyle(.plain).help("Toggle phone tools")
-                        Button { if active { phone.disconnect() } else { model.startMirror() } } label: {
+                        Button { if active { model.stopMirror() } else { model.startMirror() } } label: {
                             Label(active ? "Stop" : "Start mirroring",systemImage:active ? "stop.fill" : "play.fill")
                         }.buttonStyle(ActionStyle(primary:!active)).disabled(model.scrcpy == nil)
                     }.padding(.horizontal,24).padding(.vertical,18)
@@ -73,25 +73,51 @@ struct PhonePage: View {
                     Button("Cancel",role:.cancel) {}
                 } message: { Text("Installs the bundled Android app for Mac viewing and optional agent access. Existing Tandem data is kept. No permissions are granted automatically.") }
             } else { onboarding }
-        }
+        }.onChange(of:phone.connected) { _, live in if live { model.mirrorBecameLive() } }
     }
     var onboarding: some View {
-        HStack(spacing:50) {
-            Standby().frame(width:218,height:456)
-            VStack(alignment:.leading,spacing:18) {
-                Label("ANDROID", systemImage:"cable.connector").font(.system(size:11,weight:.bold)).tracking(1.4).foregroundStyle(Color.sea)
-                Text(model.device == nil ? "Connect your phone" : "Check your phone").font(.system(size:30,weight:.bold,design:.rounded))
-                Text(model.issue ?? (model.device != nil ? "Unlock your phone and accept the USB debugging prompt for this Mac. If it’s offline, reconnect the cable." : "Use a USB-C data cable and turn on USB debugging in Developer options. Approve this Mac on your phone when asked."))
-                    .font(.system(size:15)).foregroundStyle(Color.muted).lineSpacing(4).fixedSize(horizontal:false,vertical:true)
-                HStack {
-                    Button { Task { await model.refresh(force:true) } } label: { Label("Check USB", systemImage:"arrow.clockwise") }
-                        .buttonStyle(ActionStyle(primary:true)).disabled(model.scanning)
-                    Button("Use Wi-Fi") { model.select(.wireless) }.buttonStyle(ActionStyle())
-                }.padding(.top,6)
-                Divider().padding(.vertical,6)
-                Text("No Android app is needed for mirroring. To see this Mac on your phone, choose Share this Mac.").foregroundStyle(Color.muted).lineSpacing(3)
-            }.frame(maxWidth:320,alignment:.leading)
-        }.padding(36).frame(maxWidth:.infinity,maxHeight:.infinity).background(Backdrop())
+        HStack(spacing:42) {
+            Standby().frame(width:196,height:410)
+                .padding(.horizontal,10)
+            VStack(alignment:.leading,spacing:20) {
+                Text(model.recovering ? "Phone disconnected" : model.device == nil ? "Connect your phone" : "Check your phone")
+                    .font(.system(size:29,weight:.bold,design:.rounded)).fixedSize(horizontal:false,vertical:true)
+                if let issue = model.issue {
+                    Text(issue).foregroundStyle(Color.muted).fixedSize(horizontal:false,vertical:true)
+                } else if model.recovering {
+                    Text("Reconnect the same phone within a minute to resume mirroring. Recording stays off.")
+                        .foregroundStyle(Color.muted).fixedSize(horizontal:false,vertical:true)
+                } else {
+                    instruction("cable.connector","Plug in your phone","Use a USB cable that supports data.")
+                    instruction("gearshape","Turn on USB debugging","Find it in Android’s Developer options.")
+                    instruction("lock.open","Allow this Mac","Unlock your phone and approve the prompt.")
+                }
+                HStack(spacing:10) {
+                    if model.recovering {
+                        Button("Cancel reconnect") { model.stopMirror() }.buttonStyle(ActionStyle())
+                    } else {
+                        Button { Task { await model.refresh(force:true) } } label: { Label("Check USB", systemImage:"arrow.clockwise") }
+                            .buttonStyle(ActionStyle(primary:true)).disabled(model.scanning)
+                        Button("Use Wi-Fi") { model.select(.wireless) }.buttonStyle(ActionStyle())
+                    }
+                }.padding(.top,4)
+                if !model.recovering {
+                    Text("No Android app needed for USB mirroring.").font(.callout).foregroundStyle(Color.muted)
+                    Button("View this Mac on your phone") { model.select(.share) }.buttonStyle(.link)
+                }
+            }.frame(maxWidth:340,alignment:.leading)
+        }.padding(30).frame(maxWidth:.infinity,maxHeight:.infinity).background(Backdrop())
+    }
+    func instruction(_ icon:String,_ title:String,_ detail:String) -> some View {
+        HStack(alignment:.center,spacing:14) {
+            Image(systemName:icon).font(.system(size:17,weight:.medium)).foregroundStyle(Color.sea)
+                .frame(width:42,height:42).background(Color.rail.gradient,in:RoundedRectangle(cornerRadius:13))
+                .overlay(RoundedRectangle(cornerRadius:13).strokeBorder(.white.opacity(0.1))).accessibilityHidden(true)
+            VStack(alignment:.leading,spacing:4) {
+                Text(title).font(.system(size:15,weight:.semibold))
+                Text(detail).font(.system(size:13)).foregroundStyle(Color.muted).fixedSize(horizontal:false,vertical:true)
+            }
+        }
     }
     func nav(_ icon:String,_ name:String, action:@escaping ()->Void) -> some View {
         Button(action:action) { Image(systemName:icon).font(.system(size:15,weight:.medium)).frame(width:30,height:30).contentShape(Rectangle()) }
@@ -151,23 +177,25 @@ struct PhonePage: View {
 }
 struct Backdrop: View {
     var body: some View {
-        RadialGradient(colors:[Color(red:0.12,green:0.2,blue:0.27),Color.night],center:.center,startRadius:0,endRadius:440)
+        RadialGradient(colors:[Color(red:0.205,green:0.21,blue:0.315),Color.night],center:UnitPoint(x:0.27,y:0.46),startRadius:0,endRadius:440)
     }
 }
 struct Standby: View {
     var body: some View {
         ZStack(alignment:.top) {
-            LinearGradient(colors:[Color(red:0.12,green:0.22,blue:0.35),Color(red:0.055,green:0.09,blue:0.17)],startPoint:.topLeading,endPoint:.bottomTrailing)
+            LinearGradient(colors:[Color(red:0.29,green:0.29,blue:0.53),Color(red:0.095,green:0.10,blue:0.21)],startPoint:.topLeading,endPoint:.bottomTrailing)
             Canvas { c,s in
                 let w = s.width, h = s.height
-                for i in 0..<65 {
-                    let t = CGFloat(i)/64
+                for i in 0..<3 {
+                    let t = CGFloat(i)
                     var p = Path()
-                    p.move(to:CGPoint(x:-w*0.2,y:h*(0.32+t*0.54)))
-                    p.addCurve(to:CGPoint(x:w*1.2,y:h*(0.56-t*0.34)),
-                               control1:CGPoint(x:w*(0.24+t*0.38),y:h*(1.22-t*0.43)),
-                               control2:CGPoint(x:w*(0.58-t*0.32),y:h*(0.12+t*0.47)))
-                    c.stroke(p,with:.linearGradient(Gradient(colors:[Color.blue.opacity(0.15),Color(red:0.39,green:0.59,blue:1),Color.sea,Color.sea.opacity(0.15)]),startPoint:.zero,endPoint:CGPoint(x:w,y:h*0.4)),lineWidth:max(0.65,w/275))
+                    p.move(to:CGPoint(x:0,y:h*(0.36+0.22*t)))
+                    p.addCurve(to:CGPoint(x:w,y:h*(0.63-0.15*t)),
+                               control1:CGPoint(x:w*0.51,y:h*(0.38+0.39*t)),
+                               control2:CGPoint(x:w*0.65,y:h*(0.85-0.26*t)))
+                    p.addLine(to:CGPoint(x:w,y:h)); p.addLine(to:CGPoint(x:0,y:h)); p.closeSubpath()
+                    let fills:[[Color]] = [[.sea,.teal],[.indigo,.blue],[Color(red:0.55,green:0.62,blue:1),.indigo]]
+                    c.fill(p,with:.linearGradient(Gradient(colors:fills[i]),startPoint:.zero,endPoint:CGPoint(x:w,y:h)))
                 }
             }
             Mark().frame(width:44,height:44).padding(.top,62)

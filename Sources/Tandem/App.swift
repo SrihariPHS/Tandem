@@ -49,10 +49,10 @@ import PhoneStream
 }
 
 extension Color {
-    static let sea = Color(red:0.38, green:0.90, blue:0.81)
-    static let night = Color(red:0.058, green:0.078, blue:0.11)
-    static let rail = Color(red:0.093, green:0.118, blue:0.158)
-    static let muted = Color(red:0.65, green:0.71, blue:0.79)
+    static let sea = Color(red:0.52, green:0.89, blue:0.80)
+    static let night = Color(red:0.082, green:0.086, blue:0.114)
+    static let rail = Color(red:0.125, green:0.13, blue:0.165)
+    static let muted = Color(red:0.72, green:0.74, blue:0.81)
 }
 struct Mark: View {
     var body: some View {
@@ -76,10 +76,12 @@ struct ActionStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration c: Configuration) -> some View {
         c.label.font(.system(size:13,weight:.semibold))
-            .padding(.horizontal,16).frame(height:36)
+            .padding(.horizontal,17).frame(height:40)
             .foregroundStyle(primary ? Color.night : Color.white)
             .background(destructive ? Color.red.opacity(0.62) : primary ? Color.sea : Color.white.opacity(0.095), in: RoundedRectangle(cornerRadius:10))
-            .opacity(enabled ? (c.isPressed ? 0.64 : 1) : 0.42)
+            .overlay(RoundedRectangle(cornerRadius:10).strokeBorder(.white.opacity(primary ? 0.22 : 0.09)))
+            .shadow(color:.black.opacity(c.isPressed ? 0 : 0.16),radius:4,y:2)
+            .opacity(enabled ? (c.isPressed ? 0.78 : 1) : 0.46)
             .contentShape(Rectangle())
     }
 }
@@ -94,7 +96,7 @@ struct Dashboard: View {
                     Mark().frame(width:31,height:31)
                     Text("Tandem").font(.system(size:23,weight:.bold,design:.rounded))
                 }.padding(.leading,10).padding(.bottom,28)
-                section("Devices")
+                section("Phones")
                 ScrollView {
                     VStack(spacing:4) {
                         if model.devices.isEmpty {
@@ -103,7 +105,7 @@ struct Dashboard: View {
                         ForEach(model.devices) { d in
                             link(d.displayName,d.transport == .wireless ? "wifi" : "iphone", .phone, d, d.isUsable)
                         }
-                        link("Add wireless phone","plus",.wireless)
+                        link("Connect over Wi-Fi","wifi",.wireless)
                     }
                 }.scrollBounceBehavior(.basedOnSize).frame(maxHeight: min(200,CGFloat(1+max(1,model.devices.count))*49))
                 section("Computers")
@@ -133,7 +135,7 @@ struct Dashboard: View {
                     }.buttonStyle(.plain).help("Refresh devices  ⌘R")
                 }.padding(.horizontal,10)
             }.padding(.horizontal,14).padding(.top,38).padding(.bottom,20)
-                .frame(width:218).frame(maxHeight:.infinity).background(Color.rail)
+                .frame(width:224).frame(maxHeight:.infinity).background(LinearGradient(colors:[Color.rail,Color.night],startPoint:.top,endPoint:.bottom))
             Divider()
             Group {
                 switch model.page {
@@ -152,13 +154,16 @@ struct Dashboard: View {
                 try? await Task.sleep(for:.seconds(4))
             }
         }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.didWakeNotification)) { _ in
+            Task { await model.refresh(force:true) }
+        }
         .onReceive(Timer.publish(every:1,on:.main,in:.common).autoconnect()) { _ in relay.tick() }
         .onChange(of:host.running || host.starting) { _, active in
             if !active { Task { await model.sharing.close() } }
         }
     }
     func section(_ title: String) -> some View {
-        Text(title.uppercased()).font(.system(size:10,weight:.bold)).tracking(1.4)
+        Text(title).font(.system(size:12,weight:.semibold))
             .foregroundStyle(Color.muted).padding(.leading,12).padding(.top,18).padding(.bottom,5)
     }
     func link(_ title:String, _ symbol:String, _ page:Destination, _ device:AndroidDevice? = nil, _ live:Bool = false) -> some View {
@@ -171,7 +176,7 @@ struct Dashboard: View {
                 if live { Circle().fill(Color.sea).frame(width:6,height:6).accessibilityLabel("Connected") }
             }.padding(.horizontal,12).frame(height:40)
                 .foregroundStyle(active ? Color.sea : Color.white.opacity(0.87))
-                .background(active ? Color.sea.opacity(0.105) : .clear,in: RoundedRectangle(cornerRadius:10))
+                .background(active ? Color.sea.opacity(0.14) : .clear,in: RoundedRectangle(cornerRadius:10))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).help(device.map { "\($0.transport.rawValue.uppercased()) • \($0.serial)" } ?? title)
     }

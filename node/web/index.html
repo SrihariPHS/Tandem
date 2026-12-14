@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<meta name="theme-color" content="#0f141c">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#15161d">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f0f1f5">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <title>Tandem</title>
@@ -31,12 +32,13 @@
     <header class="top">
       <div class="brand"><img src="icon.svg" alt="" class="mark small"><span>Tandem</span></div>
       <div class="top-actions">
-        <button class="ghost" id="add-open" aria-haspopup="dialog">Add a device</button>
+        <button class="icon" id="refresh" aria-label="Refresh devices" title="Refresh devices"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg></button>
+        <button class="primary" id="add-open" aria-haspopup="dialog">Add a device</button>
       </div>
     </header>
     <main class="home-main">
       <h1 class="greeting" id="greeting">Your devices</h1>
-      <p class="sub" id="sub">Open any device to see and control it.</p>
+      <p class="sub" id="sub">Looking for devices…</p>
       <div id="grid" class="grid" aria-live="polite"></div>
       <p class="hint" id="hint"></p>
     </main>
@@ -94,12 +96,14 @@
       <div class="cmd"><code id="cmd-phone"></code><button type="button" class="copy" data-copy="cmd-phone">Copy</button></div>
     </div>
     <details class="manual">
-      <summary>Add a Mac by address</summary>
-      <p class="small">For a Mac sharing with MiniCast that does not run Tandem.</p>
+      <summary>Connect by address</summary>
+      <p class="small">If discovery misses a paired computer, enter its private network or Tailscale IP.</p>
       <div class="row">
-        <input id="add-addr" placeholder="mac-mini.local" aria-label="Address">
+        <input id="add-addr" placeholder="Private IP address" aria-label="Address">
         <button type="button" class="primary" id="add-save">Add</button>
       </div>
+      <label class="small"><input type="checkbox" id="legacy"> Older MiniCast host without Tandem</label>
+      <p role="alert" id="address-error"></p>
     </details>
     <div class="dialog-actions"><button class="ghost" value="close">Done</button></div>
   </form>
