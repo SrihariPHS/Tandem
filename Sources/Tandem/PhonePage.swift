@@ -8,7 +8,9 @@ struct PhonePage: View {
     @ObservedObject var phone: PhoneViewer
     @State private var tool: PhoneTool?
     @State private var confirmInstall = false
-    @State private var expanded = false
+    @State private var expanded = true
+    @State private var setup = false
+    @Environment(\.accessibilityReduceMotion) private var reduced
     var active: Bool { phone.connected || phone.connecting }
     var body: some View {
         Group {
@@ -26,7 +28,7 @@ struct PhonePage: View {
                         }
                         Spacer()
                         if phone.recording { Label("Recording",systemImage:"record.circle").foregroundStyle(.red) }
-                        Button { expanded.toggle() } label: { Image(systemName:"sidebar.right").font(.title3) }
+                        Button { withAnimation(reduced ? nil : .spring(duration:0.45,bounce:0)) { expanded.toggle() } } label: { Label(expanded ? "Tools" : "Hide tools",systemImage:"slider.horizontal.3").padding(10) }
                             .buttonStyle(.plain).help("Toggle phone tools")
                         Button { if active { model.stopMirror() } else { model.startMirror() } } label: {
                             Label(active ? "Stop" : "Start mirroring",systemImage:active ? "stop.fill" : "play.fill")
@@ -38,7 +40,7 @@ struct PhonePage: View {
                             ZStack {
                                 if phone.connected {
                                     Surface(view:phone.view).aspectRatio(phone.size, contentMode:.fit).background(.black)
-                                } else { Standby().padding(8) }
+                                } else { DeviceArt(name:"phone").shadow(color:.black.opacity(0.18),radius:14,y:10).padding(4) }
                             }.frame(maxWidth:.infinity,maxHeight:.infinity)
                             if !phone.connected {
                                 HStack {
@@ -48,6 +50,7 @@ struct PhonePage: View {
                                 }
                             }
                             if !phone.movieStatus.isEmpty { Text(phone.movieStatus).foregroundStyle(Color.muted) }
+                            if phone.connected && phone.control {
                             HStack(spacing:12) {
                                 nav("chevron.left","Back") { phone.key(4) }
                                 nav("circle","Home") { phone.key(3) }
@@ -57,11 +60,11 @@ struct PhonePage: View {
                                 nav("speaker.minus","Volume down") { phone.key(25) }
                                 nav("speaker.plus","Volume up") { phone.key(24) }
                             }.padding(.horizontal,13).padding(.vertical,6)
-                                .background(.white.opacity(0.07),in:Capsule()).disabled(!phone.connected || !phone.control)
-                        }.padding(18).background(Backdrop())
+                                .background(Color.rail,in:Capsule()).shadow(color:.black.opacity(0.14),radius:10,y:4)
+                            }
+                        }.padding(18)
                         if !expanded {
-                            Divider()
-                            inspector(device).frame(width:246)
+                            inspector(device).frame(width:255).background(Color.rail,in:RoundedRectangle(cornerRadius:22)).clipShape(RoundedRectangle(cornerRadius:22)).padding(14).transition(.move(edge:.trailing).combined(with:.opacity))
                         }
                     }
                 }
@@ -76,37 +79,48 @@ struct PhonePage: View {
         }.onChange(of:phone.connected) { _, live in if live { model.mirrorBecameLive() } }
     }
     var onboarding: some View {
-        HStack(spacing:42) {
-            Standby().frame(width:196,height:410)
-                .padding(.horizontal,10)
-            VStack(alignment:.leading,spacing:20) {
-                Text(model.recovering ? "Phone disconnected" : model.device == nil ? "Connect your phone" : "Check your phone")
-                    .font(.system(size:29,weight:.bold,design:.rounded)).fixedSize(horizontal:false,vertical:true)
-                if let issue = model.issue {
-                    Text(issue).foregroundStyle(Color.muted).fixedSize(horizontal:false,vertical:true)
-                } else if model.recovering {
-                    Text("Reconnect the same phone within a minute to resume mirroring. Recording stays off.")
-                        .foregroundStyle(Color.muted).fixedSize(horizontal:false,vertical:true)
+        VStack(spacing:0) {
+            Spacer(minLength:8)
+            DeviceArt(name:"pair").frame(maxWidth:490,maxHeight:325)
+                .shadow(color:.black.opacity(0.13),radius:12,y:10)
+                .background(alignment:.bottom) {
+                    Ellipse().fill(RadialGradient(colors:[.black.opacity(0.15),.clear],center:.center,startRadius:0,endRadius:175)).frame(width:350,height:350).scaleEffect(x:1,y:0.07).frame(height:20).offset(y:-24)
+                }
+            Text(model.recovering ? "Phone disconnected" : model.device == nil ? "Connect your phone" : "Check your phone")
+                .font(.system(size:34,weight:.bold)).tracking(-1.1).padding(.top,8)
+            Text(model.issue ?? (model.recovering ? "Reconnect the same phone within a minute to resume mirroring. Recording stays off." : model.device == nil ? "Plug in your Android phone with a data cable, or pair it over Wi-Fi." : "Unlock your phone and allow USB debugging on this Mac."))
+                .font(.system(size:15)).foregroundStyle(Color.muted).multilineTextAlignment(.center)
+                .lineSpacing(3).frame(maxWidth:470).fixedSize(horizontal:false,vertical:true).padding(.top,9)
+            HStack(spacing:12) {
+                if model.recovering {
+                    Button("Cancel reconnect") { model.stopMirror() }.buttonStyle(ActionStyle())
                 } else {
-                    instruction("cable.connector","Plug in your phone","Use a USB cable that supports data.")
-                    instruction("gearshape","Turn on USB debugging","Find it in Android’s Developer options.")
-                    instruction("lock.open","Allow this Mac","Unlock your phone and approve the prompt.")
+                    Button { setup = true } label: { Label("USB setup", systemImage:"cable.connector") }
+                        .buttonStyle(ActionStyle(primary:true))
+                    Button { model.select(.wireless) } label: { Label("Pair over Wi-Fi",systemImage:"wifi") }.buttonStyle(ActionStyle())
                 }
-                HStack(spacing:10) {
-                    if model.recovering {
-                        Button("Cancel reconnect") { model.stopMirror() }.buttonStyle(ActionStyle())
-                    } else {
-                        Button { Task { await model.refresh(force:true) } } label: { Label("Check USB", systemImage:"arrow.clockwise") }
-                            .buttonStyle(ActionStyle(primary:true)).disabled(model.scanning)
-                        Button("Use Wi-Fi") { model.select(.wireless) }.buttonStyle(ActionStyle())
-                    }
-                }.padding(.top,4)
-                if !model.recovering {
-                    Text("No Android app needed for USB mirroring.").font(.callout).foregroundStyle(Color.muted)
-                    Button("View this Mac on your phone") { model.select(.share) }.buttonStyle(.link)
+            }.padding(.top,24)
+            Spacer(minLength:20)
+            HStack(spacing:6) {
+                Image(systemName:"lock.shield")
+                Text("USB mirroring works without the Android app.")
+            }.font(.system(size:12)).foregroundStyle(Color.muted).padding(.bottom,22)
+        }.frame(maxWidth:.infinity,maxHeight:.infinity)
+        .sheet(isPresented:$setup) {
+            VStack(alignment:.leading,spacing:20) {
+                Text("Connect with USB").font(.title.bold())
+                instruction("cable.connector","Plug in your phone","Use a cable that supports data transfer.")
+                instruction("gearshape","Turn on USB debugging","In Android Settings, open Developer options.")
+                instruction("lock.open","Allow this Mac","Unlock your phone and approve the prompt.")
+                if let issue = model.issue { Text(issue).foregroundStyle(.orange) }
+                HStack {
+                    Button("Close") { setup = false }.keyboardShortcut(.cancelAction)
+                    Spacer()
+                    Button(model.scanning ? "Checking…" : "Check USB") { Task { await model.refresh(force:true) } }
+                        .buttonStyle(ActionStyle(primary:true)).disabled(model.scanning)
                 }
-            }.frame(maxWidth:340,alignment:.leading)
-        }.padding(30).frame(maxWidth:.infinity,maxHeight:.infinity).background(Backdrop())
+            }.padding(30).frame(width:420)
+        }
     }
     func instruction(_ icon:String,_ title:String,_ detail:String) -> some View {
         HStack(alignment:.center,spacing:14) {
@@ -175,39 +189,6 @@ struct PhonePage: View {
         }.buttonStyle(.plain).disabled(model.busy && !phone.recording)
     }
 }
-struct Backdrop: View {
-    var body: some View {
-        RadialGradient(colors:[Color(red:0.205,green:0.21,blue:0.315),Color.night],center:UnitPoint(x:0.27,y:0.46),startRadius:0,endRadius:440)
-    }
-}
-struct Standby: View {
-    var body: some View {
-        ZStack(alignment:.top) {
-            LinearGradient(colors:[Color(red:0.29,green:0.29,blue:0.53),Color(red:0.095,green:0.10,blue:0.21)],startPoint:.topLeading,endPoint:.bottomTrailing)
-            Canvas { c,s in
-                let w = s.width, h = s.height
-                for i in 0..<3 {
-                    let t = CGFloat(i)
-                    var p = Path()
-                    p.move(to:CGPoint(x:0,y:h*(0.36+0.22*t)))
-                    p.addCurve(to:CGPoint(x:w,y:h*(0.63-0.15*t)),
-                               control1:CGPoint(x:w*0.51,y:h*(0.38+0.39*t)),
-                               control2:CGPoint(x:w*0.65,y:h*(0.85-0.26*t)))
-                    p.addLine(to:CGPoint(x:w,y:h)); p.addLine(to:CGPoint(x:0,y:h)); p.closeSubpath()
-                    let fills:[[Color]] = [[.sea,.teal],[.indigo,.blue],[Color(red:0.55,green:0.62,blue:1),.indigo]]
-                    c.fill(p,with:.linearGradient(Gradient(colors:fills[i]),startPoint:.zero,endPoint:CGPoint(x:w,y:h)))
-                }
-            }
-            Mark().frame(width:44,height:44).padding(.top,62)
-            Circle().fill(.black.opacity(0.82)).frame(width:10,height:10).padding(.top,9)
-            Capsule().fill(.white.opacity(0.68)).frame(width:68,height:3).frame(maxHeight:.infinity,alignment:.bottom).padding(.bottom,10)
-        }.clipShape(RoundedRectangle(cornerRadius:27)).padding(6)
-            .background(.black,in:RoundedRectangle(cornerRadius:33))
-            .overlay(RoundedRectangle(cornerRadius:33).stroke(LinearGradient(colors:[.white.opacity(0.52),.gray.opacity(0.15),.white.opacity(0.4)],startPoint:.topLeading,endPoint:.bottomTrailing),lineWidth:2))
-            .aspectRatio(0.48,contentMode:.fit).shadow(color:.black.opacity(0.45),radius:25,y:15).accessibilityHidden(true)
-    }
-}
-
 enum PhoneTool: String, Identifiable {
     case files = "Downloads", apps = "Installed apps", screen = "Screen contents"
     var id: Self { self }

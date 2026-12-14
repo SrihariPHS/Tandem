@@ -8,17 +8,29 @@ struct HostListView: View {
     @State private var editing: Host?
     @State private var viewing: Host?
 
+    private var welcome: some View {
+        VStack(spacing:16) {
+            if let file = Bundle.main.path(forResource:"laptop",ofType:"png"),
+               let art = UIImage(contentsOfFile:file) {
+                Image(uiImage:art).renderingMode(.original).resizable().scaledToFit()
+                    .frame(maxWidth:300,maxHeight:205)
+                    .shadow(color:.black.opacity(0.14),radius:10,y:8).accessibilityHidden(true)
+            }
+            Text("Connect to your Mac").font(.title2.bold())
+            Text("Choose Share this Mac in Tandem, then enter your Mac’s private address here.")
+                .font(.body).foregroundStyle(.secondary).frame(maxWidth:325)
+            Button("Add a Mac",systemImage:"plus") { openEditor(nil) }
+                .buttonStyle(.borderedProminent).controlSize(.large).padding(.top,4)
+        }.multilineTextAlignment(.center).padding(24).frame(maxWidth:.infinity)
+    }
+
     var body: some View {
         NavigationStack {
             Group {
                 if store.hosts.isEmpty {
-                    ContentUnavailableView {
-                        Label("No Macs yet", systemImage: "desktopcomputer")
-                    } description: {
-                        Text("Choose Share this Mac in Tandem, then add the Mac using its private address.")
-                    } actions: {
-                        Button("Add a Mac") { openEditor(nil) }
-                            .buttonStyle(.borderedProminent)
+                    ViewThatFits(in:.vertical) {
+                        welcome
+                        ScrollView { welcome }
                     }
                 } else {
                     List {

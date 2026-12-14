@@ -6,15 +6,21 @@ import MotoMirrorCore
 
 final class DisplayTests: XCTestCase {
     @MainActor func testWorkspaceLayouts() throws {
+        for dark in [true,false] {
+            try render(dark:dark)
+        }
+    }
+
+    @MainActor private func render(dark:Bool) throws {
         _ = NSApplication.shared
         let model = Workspace()
         model.previewLayout = true
-        let root = Dashboard(model:model,host:model.host,relay:model.relay).environment(\.colorScheme,.dark)
+        let root = Dashboard(model:model,host:model.host,relay:model.relay).environment(\.colorScheme,dark ? .dark : .light)
         let view = NSHostingView(rootView:root)
         view.sizingOptions = []
-        let size = NSSize(width:1024,height:690)
+        let size = NSSize(width:dark ? 1024 : 930,height:dark ? 690 : 630)
         let win = NSWindow(contentRect:NSRect(origin:.zero,size:size),styleMask:[.borderless],backing:.buffered,defer:false)
-        win.appearance = NSAppearance(named:.darkAqua)
+        win.appearance = NSAppearance(named:dark ? .darkAqua : .aqua)
         win.contentView = view
         for name in ["empty","phone","wireless","viewer","share","access"] {
             switch name {
@@ -36,7 +42,7 @@ final class DisplayTests: XCTestCase {
                 let image = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in:view.bounds))
                 view.cacheDisplay(in:view.bounds,to:image)
                 let data = try XCTUnwrap(image.representation(using:.png,properties:[:]))
-                try data.write(to:URL(fileURLWithPath:directory).appendingPathComponent(name+".png"))
+                try data.write(to:URL(fileURLWithPath:directory).appendingPathComponent((dark ? "dark-" : "light-")+name+".png"))
             }
         }
         win.contentView = nil

@@ -6,7 +6,7 @@ struct TandemViewerApp: App {
 
     var body: some Scene {
         WindowGroup {
-            HostListView(store: store)
+            HostListView(store: store).tint(.indigo)
         }
     }
 }

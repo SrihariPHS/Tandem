@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <title>Tandem</title>
-<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="icon" href="icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="manifest" href="manifest.json">
 <link rel="stylesheet" href="style.css">
@@ -17,7 +17,7 @@
 <div id="app">
   <section id="login" class="screen" hidden>
     <div class="login-card">
-      <img src="icon.svg" alt="" class="mark">
+      <img src="icon-192.png" alt="" class="mark">
       <h1>Tandem</h1>
       <p>Enter your household key to see your devices. Find it on any computer with <code>tandem-node key</code>.</p>
       <form id="login-form">
@@ -30,17 +30,20 @@
 
   <section id="home" class="screen" hidden>
     <header class="top">
-      <div class="brand"><img src="icon.svg" alt="" class="mark small"><span>Tandem</span></div>
+      <div class="brand"><img src="icon-192.png" alt="" class="mark small"><span>Tandem</span></div>
       <div class="top-actions">
         <button class="icon" id="refresh" aria-label="Refresh devices" title="Refresh devices"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></svg></button>
         <button class="primary" id="add-open" aria-haspopup="dialog">Add a device</button>
       </div>
     </header>
     <main class="home-main">
+      <section class="focus" id="focus" aria-label="Selected device"></section>
+      <section class="library">
       <h1 class="greeting" id="greeting">Your devices</h1>
       <p class="sub" id="sub">Looking for devices…</p>
       <div id="grid" class="grid" aria-live="polite"></div>
       <p class="hint" id="hint"></p>
+      </section>
     </main>
   </section>
 

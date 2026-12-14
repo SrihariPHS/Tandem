@@ -34,7 +34,7 @@ import PhoneStream
         Window("Tandem", id: "primary") {
             Dashboard(model: delegate.model, host: delegate.model.host, relay: delegate.model.relay)
                 .frame(minWidth: 930, minHeight: 630)
-                .preferredColorScheme(.dark)
+
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1100, height: 736)
@@ -49,21 +49,35 @@ import PhoneStream
 }
 
 extension Color {
-    static let sea = Color(red:0.52, green:0.89, blue:0.80)
-    static let night = Color(red:0.082, green:0.086, blue:0.114)
-    static let rail = Color(red:0.125, green:0.13, blue:0.165)
-    static let muted = Color(red:0.72, green:0.74, blue:0.81)
+    static func adaptive(_ light:Int, _ dark:Int) -> Color {
+        Color(nsColor:NSColor(name:nil) { appearance in
+            let rgb = appearance.bestMatch(from:[.darkAqua,.aqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed:CGFloat(rgb >> 16)/255,green:CGFloat((rgb >> 8)&255)/255,blue:CGFloat(rgb&255)/255,alpha:1)
+        })
+    }
+    static let sea = adaptive(0x5145cd,0xb9afff)
+    static let night = adaptive(0xf4f4f7,0x151518)
+    static let rail = adaptive(0xffffff,0x242428)
+    static let muted = adaptive(0x62626d,0xb5b5bf)
+}
+struct DeviceArt: View {
+    let name:String
+    private static let images:[String:NSImage] = {
+        let source = URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("node/web")
+        return Dictionary(uniqueKeysWithValues:["pair","phone","laptop","icon-192"].compactMap { name in
+            let url = Bundle.main.url(forResource:name,withExtension:"png") ?? source.appendingPathComponent(name+".png")
+            return NSImage(contentsOf:url).map { (name,$0) }
+        })
+    }()
+    var body: some View {
+        if let image = Self.images[name] {
+            Image(nsImage:image).resizable().interpolation(.high).scaledToFit().accessibilityHidden(true)
+        }
+    }
 }
 struct Mark: View {
-    var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width
-            RoundedRectangle(cornerRadius:w*0.16).stroke(Color(red:0.41,green:0.58,blue:1),lineWidth:w*0.105)
-                .frame(width:w*0.71,height:w*0.59).offset(x:w*0.06,y:w*0.08)
-            RoundedRectangle(cornerRadius:w*0.16).stroke(Color.sea,lineWidth:w*0.105)
-                .frame(width:w*0.56,height:w*0.62).offset(x:w*0.38,y:w*0.31)
-        }.aspectRatio(1,contentMode:.fit).accessibilityHidden(true)
-    }
+    var body: some View { DeviceArt(name:"icon-192") }
 }
 struct Surface: NSViewRepresentable {
     let view: NSView
@@ -71,17 +85,20 @@ struct Surface: NSViewRepresentable {
     func updateNSView(_ nsView: NSView, context: Context) {}
 }
 struct ActionStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduced
     var primary = false
     var destructive = false
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration c: Configuration) -> some View {
         c.label.font(.system(size:13,weight:.semibold))
             .padding(.horizontal,17).frame(height:40)
-            .foregroundStyle(primary ? Color.night : Color.white)
-            .background(destructive ? Color.red.opacity(0.62) : primary ? Color.sea : Color.white.opacity(0.095), in: RoundedRectangle(cornerRadius:10))
-            .overlay(RoundedRectangle(cornerRadius:10).strokeBorder(.white.opacity(primary ? 0.22 : 0.09)))
+            .foregroundStyle(primary || destructive ? Color.white : Color.primary)
+            .background(destructive ? Color.red : primary ? Color(red:0.337,green:0.275,blue:0.808) : Color.rail, in: RoundedRectangle(cornerRadius:13))
+            .overlay(RoundedRectangle(cornerRadius:13).strokeBorder(.white.opacity(primary ? 0.22 : 0.09)))
             .shadow(color:.black.opacity(c.isPressed ? 0 : 0.16),radius:4,y:2)
             .opacity(enabled ? (c.isPressed ? 0.78 : 1) : 0.46)
+            .scaleEffect(c.isPressed && enabled && !reduced ? 0.96 : 1)
+            .animation(.easeOut(duration:0.15),value:c.isPressed)
             .contentShape(Rectangle())
     }
 }
@@ -89,54 +106,43 @@ struct Dashboard: View {
     @ObservedObject var model: Workspace
     @ObservedObject var host: MacHost
     @ObservedObject var relay: Relay
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Namespace private var selection
     var body: some View {
-        HStack(spacing: 0) {
-            VStack(alignment:.leading,spacing:5) {
-                HStack(spacing:10) {
-                    Mark().frame(width:31,height:31)
-                    Text("Tandem").font(.system(size:23,weight:.bold,design:.rounded))
-                }.padding(.leading,10).padding(.bottom,28)
-                section("Phones")
-                ScrollView {
-                    VStack(spacing:4) {
-                        if model.devices.isEmpty {
-                            link("Android phone","iphone",.phone)
-                        }
-                        ForEach(model.devices) { d in
-                            link(d.displayName,d.transport == .wireless ? "wifi" : "iphone", .phone, d, d.isUsable)
-                        }
-                        link("Connect over Wi-Fi","wifi",.wireless)
-                    }
-                }.scrollBounceBehavior(.basedOnSize).frame(maxHeight: min(200,CGFloat(1+max(1,model.devices.count))*49))
-                section("Computers")
-                link("View a Mac","desktopcomputer",.viewer)
-                link("Share this Mac","rectangle.on.rectangle",.share,nil,host.running)
-                Button { if let url = URL(string:"http://localhost:48480") { NSWorkspace.shared.open(url) } } label: {
-                    HStack(spacing:11) {
-                        Image(systemName:"square.grid.2x2").font(.system(size:15,weight:.medium)).frame(width:19)
-                        Text("All devices").font(.system(size:13)).lineLimit(1)
-                        Spacer(minLength:1)
-                        Image(systemName:"arrow.up.right").font(.system(size:10,weight:.semibold)).foregroundStyle(Color.muted)
-                    }.padding(.horizontal,12).frame(height:40).foregroundStyle(Color.white.opacity(0.87)).contentShape(Rectangle())
-                }.buttonStyle(.plain).help("Open every computer and phone, including Linux and Windows, in your browser")
-                section("Automation")
-                link("Agent access","point.3.connected.trianglepath.dotted",.access,nil,relay.running)
-                Spacer()
-                if host.running || relay.running {
-                    Button("Stop all sessions") { Task { await model.shutdown() } }.buttonStyle(ActionStyle(destructive:true))
-                }
-                Divider().padding(.vertical,10)
-                HStack {
-                    Text(model.scanning ? "Checking devices…" : "\(model.devices.filter(\.isUsable).count) connected")
-                        .font(.callout).foregroundStyle(Color.muted)
+        VStack(spacing:0) {
+            ZStack {
+                HStack(spacing:9) {
+                    Mark().frame(width:29,height:29)
+                    Text("Tandem").font(.system(size:19,weight:.bold)).tracking(-0.6)
                     Spacer()
-                    Button { Task { await model.refresh(force:true) } } label: {
-                        Image(systemName:"arrow.clockwise").frame(width:26,height:26)
-                    }.buttonStyle(.plain).help("Refresh devices  ⌘R")
-                }.padding(.horizontal,10)
-            }.padding(.horizontal,14).padding(.top,38).padding(.bottom,20)
-                .frame(width:224).frame(maxHeight:.infinity).background(LinearGradient(colors:[Color.rail,Color.night],startPoint:.top,endPoint:.bottom))
-            Divider()
+                    if host.running || relay.running {
+                        Button { Task { await model.shutdown() } } label: { Label("Stop all",systemImage:"stop.circle.fill") }.buttonStyle(.plain).foregroundStyle(.red).help("Stop all sessions")
+                    }
+                    Menu {
+                        Button("All devices in browser",systemImage:"safari") {
+                            if let url = URL(string:"http://localhost:48480") { NSWorkspace.shared.open(url) }
+                        }
+                        Button("Pair over Wi-Fi",systemImage:"wifi") { model.select(.wireless) }
+                        Button("Agent access",systemImage:"point.3.connected.trianglepath.dotted") { model.select(.access) }
+                        Divider()
+                        Button("Refresh devices",systemImage:"arrow.clockwise") { Task { await model.refresh(force:true) } }
+                    } label: {
+                        Image(systemName:"ellipsis.circle").imageScale(.large).font(.system(size:21)).frame(width:36,height:36)
+                    }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("All devices and agent access").accessibilityLabel("More options")
+                }
+                HStack(spacing:2) {
+                    mode("Phone","iphone",.phone)
+                    mode("View a Mac","laptopcomputer",.viewer)
+                    mode("Share","rectangle.on.rectangle",.share)
+                }.padding(4).background(Color.primary.opacity(0.055),in:Capsule())
+            }.padding(.horizontal,28).padding(.top,26).padding(.bottom,10)
+            if model.page == .phone && model.devices.count > 1 {
+                Menu(model.device?.displayName ?? "Select phone") {
+                    ForEach(model.devices) { device in
+                        Button(device.displayName) { model.select(.phone,device:device) }
+                    }
+                }.fixedSize()
+            }
             Group {
                 switch model.page {
                 case .phone: PhonePage(model:model, phone:model.phone)
@@ -146,7 +152,10 @@ struct Dashboard: View {
                 case .access: AgentPage(relay:relay)
                 }
             }.frame(maxWidth:.infinity,maxHeight:.infinity)
-        }.background(Color.night).tint(.sea)
+        }.background(Color.night.ignoresSafeArea()).tint(.sea)
+        .overlay(alignment:.topTrailing) {
+            if relay.running { Circle().fill(.green).frame(width:7,height:7).padding(.top,32).padding(.trailing,28).allowsHitTesting(false) }
+        }
         .task {
             guard !model.previewLayout else { return }
             while !Task.isCancelled {
@@ -162,22 +171,19 @@ struct Dashboard: View {
             if !active { Task { await model.sharing.close() } }
         }
     }
-    func section(_ title: String) -> some View {
-        Text(title).font(.system(size:12,weight:.semibold))
-            .foregroundStyle(Color.muted).padding(.leading,12).padding(.top,18).padding(.bottom,5)
-    }
-    func link(_ title:String, _ symbol:String, _ page:Destination, _ device:AndroidDevice? = nil, _ live:Bool = false) -> some View {
-        let active = model.page == page && (device == nil || device == model.device)
-        return Button { model.select(page,device:device) } label: {
-            HStack(spacing:11) {
-                Image(systemName:symbol).font(.system(size:15,weight:.medium)).frame(width:19)
-                Text(title).font(.system(size:13,weight:active ? .semibold : .regular)).lineLimit(1)
-                Spacer(minLength:1)
-                if live { Circle().fill(Color.sea).frame(width:6,height:6).accessibilityLabel("Connected") }
-            }.padding(.horizontal,12).frame(height:40)
-                .foregroundStyle(active ? Color.sea : Color.white.opacity(0.87))
-                .background(active ? Color.sea.opacity(0.14) : .clear,in: RoundedRectangle(cornerRadius:10))
-                .contentShape(Rectangle())
-        }.buttonStyle(.plain).help(device.map { "\($0.transport.rawValue.uppercased()) • \($0.serial)" } ?? title)
+    func mode(_ title:String,_ symbol:String,_ page:Destination) -> some View {
+        let active = model.page == page || (page == .phone && model.page == .wireless)
+        return Button { model.select(page) } label: {
+            Label(title,systemImage:symbol).font(.system(size:13,weight:.semibold))
+                .padding(.horizontal,17).frame(height:33)
+                .foregroundStyle(active ? Color.primary : Color.muted)
+                .background {
+                    if active {
+                        Capsule().fill(Color.rail).shadow(color:.black.opacity(0.12),radius:3,y:1)
+                            .matchedGeometryEffect(id:"current",in:selection)
+                    }
+                }.contentShape(Capsule())
+        }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+        .animation(reduced || model.previewLayout ? nil : .spring(duration:0.4,bounce:0),value:active)
     }
 }

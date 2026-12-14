@@ -96,7 +96,14 @@ final class CompanionRelayTests: XCTestCase {
         let video = Data([0, 0, 0, 1, 0x65, 0x88])
         try phone.send(["type": "screenFrame", "key": true, "pts": 4200, "video": video.base64EncodedString()])
         try phone.send(["type": "screenFrame", "key": false, "pts": 1, "video": "not base64!"])
+        // send queues writes. Wait until the relay has processed both frames
+        // before cancelling the socket, which can discard pending writes.
+        try phone.send(["type": "ping", "ts": 42])
+        let reply = await phone.nextLine(timeout: 5)
         phone.close()
+        let pong = try CompanionJSON.object(from: Data(XCTUnwrap(reply).utf8))
+        XCTAssertEqual(pong["type"] as? String, "pong")
+        XCTAssertEqual(pong["ts"] as? Int, 42)
 
         var iterator = events.stream.makeAsyncIterator()
         guard case let .frame(data, isKey, pts)? = await iterator.next() else { return XCTFail("expected a frame") }

@@ -47,5 +47,6 @@ cat > "$DEST/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+cp "$ROOT/node/web/laptop.png" "$DEST/laptop.png"
 codesign --force -s - "$DEST"
 echo "built $DEST"

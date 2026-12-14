@@ -105,28 +105,46 @@ class MainActivity : Activity() {
         }
         column.addView(TextView(this).apply {
             text = "Tandem"
-            textSize = 34f
+            textSize = 23f
+            letterSpacing = -0.03f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             setPadding(0, dp(8), 0, dp(20))
         })
-        val (mac, actions) = card("Mac screen")
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER_HORIZONTAL
+            setPadding(dp(8), 0, dp(8), dp(24))
+        }
+        actions.addView(android.widget.ImageView(this).apply {
+            setImageResource(R.drawable.tandem_pair)
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(198)))
         actions.addView(TextView(this).apply {
+            text = "View your Mac"
+            textSize = 27f
+            letterSpacing = -0.025f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, dp(12), 0, dp(8))
+        })
+        actions.addView(TextView(this).apply {
+            gravity = android.view.Gravity.CENTER
             text = "Choose Share this Mac on your computer, then connect over USB or a trusted network."
             textSize = 15f
             setPadding(0, 0, 0, dp(12))
         })
         actions.addView(MaterialButton(this).apply {
-            text = "View a Mac"
+            text = "Connect to Mac"
             minimumHeight = dp(52)
             cornerRadius = dp(16)
-            setIconResource(android.R.drawable.ic_menu_view)
+            setPadding(dp(28), dp(10), dp(28), dp(10))
             setOnClickListener {
                 startActivity(Intent(this@MainActivity, com.srihari.tandem.viewer.ViewerActivity::class.java))
             }
         })
-        column.addView(mac)
+        column.addView(actions)
         column.addView(TextView(this).apply {
-            text = "Share this phone"
+            text = "Phone access"
             textSize = 23f
             setPadding(0, dp(16), 0, dp(6))
         })
@@ -181,10 +199,10 @@ class MainActivity : Activity() {
         }
         val card = MaterialCardView(this).apply {
             radius = dp(22).toFloat()
-            cardElevation = dp(4).toFloat()
-            setCardBackgroundColor(0xFF23252E.toInt())
+            cardElevation = dp(2).toFloat()
+            setCardBackgroundColor(getColor(R.color.panel))
             strokeWidth = dp(1)
-            strokeColor = 0x18FFFFFF
+            strokeColor = 0x10686880
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT

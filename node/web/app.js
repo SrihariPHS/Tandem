@@ -97,13 +97,13 @@ async function refresh() {
     if ($("#home").hidden) return;
     if (e.auth) return show("login");
     $("#sub").textContent = "Can’t reach Tandem. Checking again automatically…";
-    $("#grid").inert = true;
+    $(".home-main").inert = true;
     lastDevices = "";
     return;
   } finally {
     refreshing = false;
   }
-  $("#grid").inert = false;
+  $(".home-main").inert = false;
   const json = JSON.stringify(devices);
   if (json === lastDevices) {
     remember(devices);
@@ -153,49 +153,77 @@ function ago(t) {
   return h < 24 ? h + " h ago" : Math.round(h / 24) + " d ago";
 }
 
+let selectedID;
 function render(list) {
   const grid = $("#grid");
   const viewingHere = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
   const devices = remember(list);
   devices.sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name));
+  const focus = $("#focus");
+  const restoreOpen = focus.contains(document.activeElement);
+  const lastFocused = grid.contains(document.activeElement) ? document.activeElement : null;
   grid.replaceChildren();
+  focus.replaceChildren();
+  selectedID = devices.find(d => d.id === selectedID)?.id ?? devices[0]?.id;
   if (!devices.length) {
-    grid.innerHTML = '<div class="empty">No devices yet. Choose <b>Add a device</b> to connect one.</div>';
+    focus.innerHTML = '<img alt="" src="pair.png">';
+    grid.innerHTML = '<button class="primary" type="button">Connect a device</button>';
+    grid.firstChild.onclick = () => $("#add-open").click();
   }
   devices.forEach((d) => {
     const card = document.createElement("button");
+    const row = document.createElement("div");
+    row.className = "device-row";
     card.className = "device";
-    card.dataset.kind = d.kind;
-
+    card.dataset.id = d.id;
+    card.setAttribute("aria-pressed",String(selectedID === d.id));
     const selfHere = d.self && d.kind === "screen" && viewingHere;
     const unavailable = !!d.status || selfHere || d.offline;
-    card.disabled = unavailable;
     const kind = d.kind === "phone" ? `${OS_LABEL.android} · via ${esc(d.via || "this computer")}` : `${OS_LABEL[d.os] || esc(d.os)}`;
     const meta = d.offline ? `Offline · seen ${ago(d.last)}` : d.self ? `${kind} · This computer` : kind;
     const state = d.offline ? '<span class="dot off"></span>' : d.status ? '<span class="dot warn"></span>' : selfHere ? '<span class="dot off"></span>' : '<span class="dot"></span>';
-    const thumb = localStorage.getItem("tandem.thumb." + d.id);
+    const art = d.kind === "phone" ? "phone.png" : "laptop.png";
     const note = d.status ? esc(d.status) : selfHere ? "You are using this computer. Open Tandem on another device to see it."
       : d.offline ? (d.kind === "phone" ? "Plug it into a computer running Tandem." : "Wake it or check it is on this network.") : "";
-    card.innerHTML = `
-      <span class="shot${thumb ? "" : " empty-shot"}">
-        ${thumb ? `<img alt="" src="${thumb}">` : `<span class="glyph">${GLYPHS[d.os] || GLYPHS.linux}</span>`}
-      </span>
-      <span class="body">
-        <span class="name">${esc(d.name)}</span>
-        <span class="meta"><span class="state">${state}</span>${meta}</span>
-        ${note ? `<span class="note">${note}</span>` : ""}
-      </span>
-      ${unavailable ? "" : '<span class="open">Open</span>'}`;
-    card.setAttribute("aria-label", `${d.name}, ${meta}${note ? ", " + note : ""}`);
-    if (!unavailable) card.addEventListener("click", () => openViewer(d));
+    card.innerHTML = `<span class="symbol">${GLYPHS[d.os] || GLYPHS.linux}</span>
+      <span class="body"><bdi class="name">${esc(d.name)}</bdi>
+      <span class="meta">${state}${d.status ? "Unavailable · " : ""}${meta}</span></span>`;
+    const select = () => {
+      selectedID = d.id;
+      for (const item of grid.querySelectorAll(".device")) item.setAttribute("aria-pressed",String(item === card));
+      const thumb = localStorage.getItem("tandem.thumb." + d.id);
+      const saved = thumb?.startsWith("data:image/jpeg;base64,");
+      focus.innerHTML = `<div class="object"><img alt=""></div>
+        <h2><bdi>${esc(d.name)}</bdi></h2>
+        <p>${note || (saved ? "Last screen preview" : meta)}</p>`;
+      const img = focus.querySelector("img");
+      img.classList.toggle("saved",!!saved);
+      img.src = saved ? thumb : art;
+      if (!unavailable) {
+        const open = document.createElement("button");
+        open.className = "primary";
+        open.textContent = d.kind === "phone" ? "Mirror phone" : "View screen";
+        open.onclick = () => openViewer(d);
+        focus.append(open);
+      }
+    };
+    card.onclick = select;
+    row.append(card);
+    if (selectedID === d.id) select();
+    if (!unavailable) {
+      const open = document.createElement("button");
+      open.className = "icon quick";
+      open.setAttribute("aria-label","Open " + d.name);
+      open.innerHTML = '<svg viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></svg>';
+      open.onclick = () => openViewer(d);
+      row.append(open);
+    }
     const removable = d.manual || d.offline;
     if (removable) {
-      const rm = document.createElement("span");
+      const rm = document.createElement("button");
       rm.className = "remove";
       rm.textContent = d.offline ? "Forget" : "Remove";
-      rm.setAttribute("role", "button");
-      rm.tabIndex = 0;
-      rm.addEventListener("keydown", (e) => (e.key === "Enter" || e.key === " ") && rm.click());
+      rm.setAttribute("aria-label",rm.textContent + " " + d.name);
       rm.addEventListener("click", async (e) => {
         e.stopPropagation();
         if (d.offline) return forget(d.id);
@@ -204,12 +232,12 @@ function render(list) {
           forget(d.id);
         } catch { toast("Couldn’t remove the device. Try again."); }
       });
-      card.append(rm);
-      card.disabled = false;
-      if (unavailable) card.classList.add("inert");
+      row.append(rm);
     }
-    grid.append(card);
+    grid.append(row);
+    if (lastFocused?.dataset.id === d.id) card.focus({preventScroll:true});
   });
+  if (restoreOpen) (focus.querySelector("button") || grid.querySelector("[aria-pressed=true]"))?.focus({preventScroll:true});
   const count = devices.filter((d) => !d.status && !d.offline && !(viewingHere && d.self && d.kind === "screen")).length;
   $("#sub").textContent = count ? `${count} ${count === 1 ? "device" : "devices"} available to open` : "No remote devices available. Add one or wake a paired computer.";
   $("#hint").textContent = info && info.phoneSetup && !devices.some((d) => d.kind === "phone") ? info.phoneSetup : "";
@@ -273,6 +301,7 @@ const viewer = {
 
 function openViewer(device) {
   clearInterval(pollTimer);
+  selectedID = device.id;
   viewer.device = device;
   viewer.retries = 0;
   viewer.closing = false;

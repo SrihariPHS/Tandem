@@ -12,14 +12,15 @@ struct SetupPage<Content:View>: View {
         ScrollView {
             VStack(alignment:.leading,spacing:19) {
                 Image(systemName:symbol).font(.system(size:34,weight:.medium)).foregroundStyle(Color.sea)
-                Text(title).font(.system(size:30,weight:.bold,design:.rounded))
+                Text(title).font(.system(size:28,weight:.bold)).tracking(-0.7)
                 Text(summary).foregroundStyle(Color.muted).font(.system(size:15)).lineSpacing(4).fixedSize(horizontal:false,vertical:true)
                 Divider().padding(.vertical,5)
                 content()
             }.frame(maxWidth:494,alignment:.leading).padding(32)
-                .background(LinearGradient(colors:[Color.rail,Color.night],startPoint:.top,endPoint:.bottom),in:RoundedRectangle(cornerRadius:26))
+                .background(Color.rail,in:RoundedRectangle(cornerRadius:26))
                 .overlay(RoundedRectangle(cornerRadius:26).strokeBorder(.white.opacity(0.085)))
-                .shadow(color:.black.opacity(0.19),radius:18,y:10)
+                .shadow(color:.black.opacity(0.045),radius:2,y:1)
+                .shadow(color:.black.opacity(0.065),radius:15,y:8)
                 .padding(.horizontal,30).padding(.vertical,40)
                 .frame(maxWidth:.infinity,alignment:.center)
                 .textFieldStyle(.roundedBorder).controlSize(.large)
@@ -37,7 +38,7 @@ struct WirelessPage: View {
     @State private var status = ""
     @State private var busy = false
     var body: some View {
-        SetupPage(title:"Connect over Wi-Fi",symbol:"wifi",summary:"On Android, open Developer options → Wireless debugging. Use the pairing code once, then connect with the separate port on the main Wireless debugging screen.") {
+        SetupPage(title:"Connect over Wi-Fi",symbol:"wifi",summary:"On Android, open Developer options → Wireless debugging. Pair once with a code. To reconnect, use the port on the Wireless debugging screen.") {
             HStack {
                 TextField("Phone IP or Tailscale name",text:$address)
                 Button("Find nearby") { discover() }.buttonStyle(ActionStyle())

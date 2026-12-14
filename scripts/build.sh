@@ -26,7 +26,7 @@ done
 mkdir -p "$app/Resources/downloads"
 cp dist/tandem-node/tandem-node-* "$app/Resources/downloads/"
 cp scripts/Info.plist "$app/"
-cp dist/Tandem.apk "$app/Resources/"
+cp dist/Tandem.apk node/web/{pair,phone,laptop,icon-192}.png "$app/Resources/"
 cp -R Licenses "$app/Resources/"
 swift scripts/icon.swift .build/Tandem.iconset
 iconutil -c icns .build/Tandem.iconset -o "$app/Resources/Tandem.icns"
