@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tandem</string>
+    <string name="accessibility_label">Tandem phone control</string>
+    <string name="accessibility_description">Lets your paired Tandem relay read the screen and perform taps, swipes, and text entry on this phone. Nothing is shared unless you configure a relay.</string>
+    <string name="notification_listener_label">Tandem notifications</string>
+    <string name="channel_name">Tandem connection</string>
+    <string name="channel_description">Keeps the phone reachable by your Tandem relay.</string>
+</resources>

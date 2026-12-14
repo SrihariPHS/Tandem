@@ -1,0 +1,13 @@
+.context/
+.build/
+.swiftpm/
+dist/
+.DS_Store
+*.keystore
+*.jks
+local.properties
+google-services.json
+*.apk
+*.log
+build/
+.kotlin/
