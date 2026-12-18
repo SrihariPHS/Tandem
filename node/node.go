@@ -44,6 +44,11 @@ func loadConfig() (*Config, error) {
 		if err := json.Unmarshal(b, c); err != nil {
 			return nil, err
 		}
+		if c.ID != "" && c.Name != "" && c.Key != "" {
+			return c, nil
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, err
 	}
 	if c.ID == "" {
 		c.ID = randomToken(6)
@@ -122,6 +127,7 @@ func osName() string {
 
 // Beacon is broadcast on the LAN so nodes find each other with no setup.
 type Beacon struct {
+	Query  bool      `json:"query,omitempty"`
 	Tandem int       `json:"tandem"`
 	ID     string    `json:"id"`
 	Name   string    `json:"name"`
@@ -139,6 +145,8 @@ type Discovery struct {
 	mu       sync.Mutex
 	peers    map[string]*Beacon
 	answered time.Time
+	queried  time.Time
+	conn     *net.UDPConn
 	self     func() Beacon
 }
 
@@ -148,6 +156,7 @@ func (d *Discovery) Start() error {
 	if err != nil {
 		return err
 	}
+	d.conn = conn
 	go func() {
 		buf := make([]byte, 2048)
 		for {
@@ -159,7 +168,7 @@ func (d *Discovery) Start() error {
 			if json.Unmarshal(buf[:n], &b) != nil || b.Tandem != 1 || b.ID == "" || b.ID == d.self().ID {
 				continue
 			}
-			if !privateAddr(from) {
+			if !privateAddr(from) || b.Web < 1 || b.Web > 65535 || b.Host < 0 || b.Host >= 65535 {
 				continue
 			}
 			b.Addr, b.Seen = from.IP.String(), time.Now()
@@ -179,27 +188,38 @@ func (d *Discovery) Start() error {
 			if known || len(d.peers) < 64 {
 				d.peers[b.ID] = &b
 			}
-			answer := !known && time.Since(d.answered) > time.Second
+			answer := (b.Query || !known) && time.Since(d.answered) > time.Second
 			if answer {
 				d.answered = time.Now()
 			}
 			d.mu.Unlock()
 			if answer {
-				d.announce(conn) // answer newcomers at once instead of on the next tick (at most 1/s)
+				d.send(conn, false)
 			}
 		}
 	}()
-	go func() {
-		for {
-			d.announce(conn)
-			time.Sleep(3 * time.Second)
-		}
-	}()
+	d.send(conn, false)
 	return nil
 }
 
-func (d *Discovery) announce(conn *net.UDPConn) {
-	msg, _ := json.Marshal(d.self())
+// One query per visible refresh, shared across concurrent clients. Replies
+// never carry the query bit, so two sleeping peers cannot keep each other awake.
+func (d *Discovery) query() bool {
+	d.mu.Lock()
+	age := time.Since(d.queried)
+	if d.conn == nil || age < 3*time.Second {
+		d.mu.Unlock()
+		return false
+	}
+	d.queried = time.Now()
+	d.mu.Unlock()
+	d.send(d.conn, true)
+	return age > 10*time.Second
+}
+func (d *Discovery) send(conn *net.UDPConn, query bool) {
+	b := d.self()
+	b.Query = query
+	msg, _ := json.Marshal(b)
 	for _, dst := range broadcastAddrs() {
 		conn.WriteToUDP(msg, &net.UDPAddr{IP: dst, Port: beaconPort})
 	}

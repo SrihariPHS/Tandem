@@ -84,6 +84,71 @@ final class CompanionRelayTests: XCTestCase {
         _ = await phoneTask.result
     }
 
+    func testRevocationDropsActivePhoneAndRejectsOldCredential() async throws {
+        let port: UInt16 = 18802
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let wake = directory.appendingPathComponent("wake")
+        try Data("old-registration".utf8).write(to: wake)
+        let saved = directory.appendingPathComponent("credential")
+        let relay = CompanionRelay(port: port, token: masterToken, phoneToken: phoneToken,
+            persistRevocation: { old, new in
+                XCTAssertNotEqual(old, new)
+                try Data(new.utf8).write(to: saved)
+            }, pushTokenURL: wake)
+        try relay.start()
+        defer { relay.stop() }
+        let first = try await fakePhone(port: port)
+        defer { first.close() }
+        let control = config(port: port, token: masterToken)
+        try await CompanionControlClient.revokePhone(config: control)
+        XCTAssertFalse(relay.phoneConnected)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: wake.path))
+        let next = CompanionControlClient.LineConnection(host: "127.0.0.1", port: port)
+        try await next.connect()
+        defer { next.close() }
+        let nonce = "second-client"
+        try next.send(["type": "hello", "role": "phone", "nonce": nonce])
+        let line = await next.nextLine(timeout: 2)
+        let challenge = try CompanionJSON.object(from: Data(XCTUnwrap(line).utf8))
+        let server = try XCTUnwrap(challenge["nonce"] as? String)
+        let new = try String(contentsOf: saved, encoding: .utf8)
+        XCTAssertEqual(challenge["proof"] as? String, CompanionAuth.serverProof(token: new, clientNonce: nonce, serverNonce: server))
+        try next.send(["type": "auth", "proof": CompanionAuth.proof(token: phoneToken,
+            serverNonce: server, clientNonce: nonce, role: "phone")])
+        let rejection = await next.nextLine(timeout: 2)
+        XCTAssertTrue(rejection?.contains("Bad token") == true)
+        let status = try await CompanionControlClient.status(config: control)
+        XCTAssertEqual(status["phoneConnected"] as? Bool, false)
+    }
+
+    func testReplacementFailsOutstandingInputWithoutReplay() async throws {
+        let port: UInt16 = 18801
+        let relay = CompanionRelay(port: port, token: masterToken, phoneToken: phoneToken)
+        try relay.start()
+        defer { relay.stop() }
+        let first = try await fakePhone(port: port)
+        defer { first.close() }
+        let session = try await CompanionControlClient.Session.connect(config: config(port: port, token: masterToken))
+        defer { session.close() }
+        let input = Task { try await session.send(CompanionCommand(cmd: "tap"), timeout: 3) }
+        let received = await first.nextLine(timeout: 2)
+        XCTAssertNotNil(received)
+        let next = try await fakePhone(port: port)
+        defer { next.close() }
+        let result = try await input.value
+        XCTAssertFalse(result.ok)
+        XCTAssertTrue(result.text.contains("disconnected"))
+        let ping = Task { try await session.send(CompanionCommand(cmd: "ping"), timeout: 3) }
+        let line = await next.nextLine(timeout: 2)
+        let request = try CompanionJSON.object(from: Data(XCTUnwrap(line).utf8))
+        XCTAssertEqual(request["cmd"] as? String, "ping")
+        try next.send(["type": "result", "id": try XCTUnwrap(request["id"]), "ok": true, "result": ["pong": 1]])
+        let reply = try await ping.value
+        XCTAssertTrue(reply.ok)
+    }
+
     func testScreenFramesReachHandlerOnlyWhenAdvertised() async throws {
         let port: UInt16 = 18799
         let events = AsyncStream<CompanionRelay.ScreenEvent>.makeStream()

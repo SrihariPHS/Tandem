@@ -72,6 +72,7 @@ class MainActivity : Activity() {
         tokenField.setText(settings.token)
         autoStartSwitch.isChecked = settings.autoStart
         allowUnlockSwitch.isChecked = settings.allowUnlock
+        autoStartSwitch.setOnCheckedChangeListener { _, enabled -> settings.autoStart = enabled }
         if (settings.isConfigured() && settings.wantsConnection && !CompanionService.running) startRelay()
     }
 
@@ -98,62 +99,75 @@ class MainActivity : Activity() {
 
     // MARK: - UI
 
+    private fun MaterialButton.softButton() {
+        backgroundTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.soft))
+        setTextColor(getColor(R.color.action))
+        strokeWidth = 0
+        cornerRadius = dp(22)
+        minimumHeight = dp(52)
+    }
+
     private fun buildUI(): View {
         val column = LinearLayout(this).apply {
+            clipToPadding = false
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(20), dp(20), dp(28))
         }
         column.addView(TextView(this).apply {
             text = "Tandem"
-            textSize = 23f
+            textSize = 28f
             letterSpacing = -0.03f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setPadding(0, dp(8), 0, dp(20))
+            setPadding(dp(4), dp(8), 0, dp(16))
         })
-        val actions = LinearLayout(this).apply {
+        val (macCard, actions) = card()
+        actions.apply {
             orientation = LinearLayout.VERTICAL
             gravity = android.view.Gravity.CENTER_HORIZONTAL
-            setPadding(dp(8), 0, dp(8), dp(24))
+            setPadding(dp(18), dp(8), dp(18), dp(14))
         }
-        actions.addView(android.widget.ImageView(this).apply {
-            setImageResource(R.drawable.tandem_pair)
-            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(198)))
+        // Separate bounds keep the phone clear of the laptop at every width.
+        val devices = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, dp(28), 0)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            fun device(image: Int, weight: Float, height: Int) {
+                addView(android.widget.ImageView(this@MainActivity).apply {
+                    setImageResource(image)
+                    scaleType = android.widget.ImageView.ScaleType.FIT_END
+                }, LinearLayout.LayoutParams(0, dp(height), weight))
+            }
+            device(R.drawable.tandem_laptop, 3.65f, 166)
+            device(R.drawable.tandem_phone, 1f, 112)
+        }
+        actions.addView(devices, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(170)))
         actions.addView(TextView(this).apply {
+            gravity = Gravity.CENTER
             text = "View your Mac"
-            textSize = 27f
+            textSize = 22f
             letterSpacing = -0.025f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
             setPadding(0, dp(12), 0, dp(8))
         })
         actions.addView(TextView(this).apply {
             gravity = android.view.Gravity.CENTER
-            text = "Choose Share this Mac on your computer, then connect over USB or a trusted network."
+            text = "Turn on “Share this Mac” in Tandem on your computer."
             textSize = 15f
             setPadding(0, 0, 0, dp(12))
         })
         actions.addView(MaterialButton(this).apply {
             text = "Connect to Mac"
             minimumHeight = dp(52)
-            cornerRadius = dp(16)
+            cornerRadius = dp(23)
             setPadding(dp(28), dp(10), dp(28), dp(10))
             setOnClickListener {
                 startActivity(Intent(this@MainActivity, com.srihari.tandem.viewer.ViewerActivity::class.java))
             }
         })
-        column.addView(actions)
-        column.addView(TextView(this).apply {
-            text = "Phone access"
-            textSize = 23f
-            setPadding(0, dp(16), 0, dp(6))
-        })
-        column.addView(TextView(this).apply {
-            text = "For USB mirroring, plug into your Mac. Pair only if you want to allow agent access over the network."
-            textSize = 14f
-            setPadding(0, 0, 0, dp(16))
-        })
+
         broadcast = MaterialButton(this).apply {
+            softButton()
             setOnClickListener {
                 if (ScreenShare.active) {
                     stopService(Intent(this@MainActivity, ScreenShare::class.java))
@@ -164,31 +178,40 @@ class MainActivity : Activity() {
                 }
             }
         }
-        column.addView(broadcast)
         // Opens the Tandem web app on the paired Mac: see and control every computer from the phone.
         computers = MaterialButton(this).apply {
             text = "All devices"
+            softButton()
             setOnClickListener {
                 val host = RelayClient.latestStatus.host
                 startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("http://${if (':' in host) "[$host]" else host}:48480/")))
             }
         }
         actions.addView(computers)
-        if (!settings.isConfigured()) column.addView(pairCard())
         column.addView(statusCard())
-        if (settings.isConfigured()) column.addView(pairCard())
-        val advanced = connectionCard().apply { visibility = View.GONE }
+        val pairing = pairCard()
+        pairing.visibility = if (settings.isConfigured()) View.GONE else View.VISIBLE
+        column.addView(pairing)
+        val advanced = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            addView(connectionCard())
+            addView(permissionsCard())
+            addView(grantCard())
+        }
         column.addView(MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
-            text = "Manual connection"
+            text = "Connection settings"
+            softButton()
             setOnClickListener {
                 val opening = advanced.visibility == View.GONE
                 advanced.visibility = if (opening) View.VISIBLE else View.GONE
-                text = if (opening) "Hide manual connection" else "Manual connection"
+                pairing.visibility = if (opening || !settings.isConfigured()) View.VISIBLE else View.GONE
+                text = if (opening) "Close settings" else "Connection settings"
             }
         })
         column.addView(advanced)
-        column.addView(permissionsCard())
-        column.addView(grantCard())
+        macCard.layoutParams = (macCard.layoutParams as LinearLayout.LayoutParams).apply { topMargin = dp(14) }
+        column.addView(macCard)
         return ScrollView(this).apply { fitsSystemWindows = true; addView(column) }
     }
 
@@ -198,11 +221,11 @@ class MainActivity : Activity() {
             setPadding(dp(20), dp(20), dp(20), dp(20))
         }
         val card = MaterialCardView(this).apply {
-            radius = dp(22).toFloat()
-            cardElevation = dp(2).toFloat()
+            radius = dp(32).toFloat()
+            cardElevation = dp(5).toFloat()
             setCardBackgroundColor(getColor(R.color.panel))
             strokeWidth = dp(1)
-            strokeColor = 0x10686880
+            strokeColor = 0x246F66AD
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -212,7 +235,8 @@ class MainActivity : Activity() {
         if (title != null) {
             content.addView(TextView(this).apply {
                 text = title
-                textSize = 18f
+                textSize = 21f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
                 setTypeface(typeface, android.graphics.Typeface.BOLD)
                 setPadding(0, 0, 0, dp(10))
             })
@@ -235,20 +259,21 @@ class MainActivity : Activity() {
         }
         statusTitle = TextView(this).apply {
             text = "Connecting…"
-            textSize = 18f
+            textSize = 21f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
         }
         row.addView(statusDot)
         row.addView(statusTitle)
         content.addView(row)
         targetLine = TextView(this).apply {
             text = "Target -"
-            textSize = 13f
-            setPadding(0, dp(4), 0, dp(2))
+            textSize = 14f
+            setPadding(0, dp(8), 0, dp(4))
         }
         content.addView(targetLine)
         transportLine = TextView(this).apply {
             text = "Transport -"
-            textSize = 13f
+            textSize = 14f
             setPadding(0, 0, 0, dp(10))
         }
         content.addView(transportLine)
@@ -265,6 +290,7 @@ class MainActivity : Activity() {
         }
         pills.addView(tailscalePill)
         pills.addView(batteryPill)
+        pills.visibility = View.GONE
         content.addView(pills)
         val pills2 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -278,27 +304,34 @@ class MainActivity : Activity() {
         }
         pills2.addView(accessibilityPill)
         pills2.addView(notificationsPill)
+        pills2.visibility = View.GONE
         content.addView(pills2)
 
         tailscaleButton = MaterialButton(this).apply {
             text = "Open Tailscale"
-            setPadding(0, dp(8), 0, 0)
-            setOnClickListener { openTailscale() }
+            minimumHeight = dp(56)
+            cornerRadius = dp(24)
+            setOnClickListener {
+                if (!PhoneAccessibilityService.isRunning()) startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                else openTailscale()
+            }
         }
         content.addView(tailscaleButton)
 
         connectButton = MaterialButton(this).apply {
             text = "Connect"
+            softButton()
             setOnClickListener {
                 if (CompanionService.running) {
                     settings.wantsConnection = false
                     stopService(Intent(this@MainActivity, CompanionService::class.java))
                 } else {
-                    if (!save()) return@setOnClickListener
+                    if (!settings.isConfigured()) { toast("Pair with your Mac first"); return@setOnClickListener }
                     startRelay()
                 }
             }
         }
+        content.addView(broadcast)
         content.addView(connectButton)
         return card
     }
@@ -307,7 +340,7 @@ class MainActivity : Activity() {
         val (card, content) = card("Pair with a Mac")
         content.addView(TextView(this).apply {
             text = "Choose Agent access in Tandem on your Mac. Start the relay and enter its six digits here on the same network."
-            textSize = 13f
+            textSize = 14f
             setPadding(0, 0, 0, dp(8))
         })
         val layout = TextInputLayout(this).apply {
@@ -358,7 +391,7 @@ class MainActivity : Activity() {
     private fun permissionsCard(): View {
         val (card, content) = card("Permissions the agent needs")
         checklistText = TextView(this).apply {
-            textSize = 13f
+            textSize = 14f
             setPadding(0, 0, 0, dp(10))
         }
         content.addView(checklistText)
@@ -387,7 +420,7 @@ class MainActivity : Activity() {
         val (card, content) = card("Unlock consent log")
         content.addView(TextView(this).apply {
             text = "Every unlock request, grant, denial and expiry. A grant only skips the Allow tap — the system lock prompt still happens every time."
-            textSize = 13f
+            textSize = 14f
             setPadding(0, 0, 0, dp(8))
         })
         grantLogText = TextView(this).apply {
@@ -464,7 +497,11 @@ class MainActivity : Activity() {
         val reachable = status.state == RelayClient.State.CONNECTED && status.host.isNotEmpty() &&
             status.host != "127.0.0.1" && status.host != "localhost" && status.host != "::1"
         computers.visibility = if (reachable) View.VISIBLE else View.GONE
-        statusTitle.text = status.summary
+        statusTitle.text = when (status.state) {
+            RelayClient.State.CONNECTED -> "Connected to Mac"
+            RelayClient.State.CONNECTING, RelayClient.State.RETRYING -> "Looking for your Mac…"
+            else -> if (settings.isConfigured()) "Phone access off" else "Pair your Mac"
+        }
         statusDot.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(
@@ -475,27 +512,20 @@ class MainActivity : Activity() {
                 }
             )
         }
-        val host = hostField.text?.toString()?.ifEmpty { settings.relayHost }.orEmpty()
-        val port = portField.text?.toString()?.ifEmpty { settings.relayPort.toString() }.orEmpty()
-        targetLine.text = if (host.isBlank()) "Discover on this network" else "$host:$port"
-
-        val latency = when {
-            status.rttMs > 0 -> " · ${status.rttMs} ms"
-            status.connectMs > 0 -> " · connected in ${status.connectMs} ms"
-            else -> ""
+        val control = PhoneAccessibilityService.isRunning()
+        targetLine.text = when {
+            !control -> "Allow phone control once in Accessibility to enable taps and typing."
+            reachable -> "Phone control is on. Your Mac reconnects automatically."
+            CompanionService.running -> "Keep Tandem open on your Mac."
+            else -> "Connect to allow access from your paired Mac."
         }
-        val wake = if (status.wakeMs > 0) " · last push wake ${status.wakeMs} ms" else ""
-        val via = if (status.host.isNotEmpty()) " via ${status.host}:${status.port}" else ""
-        transportLine.visibility = if (CompanionService.running) View.VISIBLE else View.GONE
-        transportLine.text = "Transport ${status.transport.label}$via$latency$wake"
+        transportLine.visibility = if (reachable) View.VISIBLE else View.GONE
+        transportLine.text = status.transport.label + if (status.rttMs > 0) " · ${status.rttMs} ms" else ""
 
         val tailscale = TailscaleNetwork.read(this)
         tailscalePill.text = tailscale.summary
-        tailscaleButton.text = if (tailscale.connected) {
-            "Tailscale on · ${tailscale.tailscaleAddress} (tap to open)"
-        } else {
-            "Tailscale is off — tap to open Tailscale"
-        }
+        tailscaleButton.visibility = if (!control || (!reachable && !tailscale.connected)) View.VISIBLE else View.GONE
+        tailscaleButton.text = if (!control) "Allow phone control" else "Open Tailscale"
         accessibilityPill.text =
             if (PhoneAccessibilityService.isRunning()) "Accessibility on" else "Accessibility off"
         notificationsPill.text =
@@ -504,6 +534,7 @@ class MainActivity : Activity() {
         batteryPill.text =
             if (power.isIgnoringBatteryOptimizations(packageName)) "Battery unrestricted"
             else "Battery optimized"
+        connectButton.visibility = if (settings.isConfigured()) View.VISIBLE else View.GONE
         connectButton.text = if (CompanionService.running) "Disconnect" else "Connect"
 
         fun mark(ok: Boolean) = if (ok) "✓" else "✗"

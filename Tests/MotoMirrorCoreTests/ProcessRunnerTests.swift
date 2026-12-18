@@ -4,6 +4,13 @@ import MotoMirrorCore
 final class ProcessRunnerTests: XCTestCase {
     private let runner = ProcessRunner()
 
+    func testLargeStandardInputIsPassedLiterally() async throws {
+        let input = Data(String(repeating: "quote ' $HOME $(ignored) 🧪\n", count: 8192).utf8)
+        let result = try await runner.runData(URL(fileURLWithPath: "/bin/cat"), input: input, timeout: 5)
+        XCTAssertEqual(result.status, 0)
+        XCTAssertEqual(result.stdout, input)
+    }
+
     func testEchoesStdout() async throws {
         let output = try await runner.run(
             URL(fileURLWithPath: "/bin/echo"),

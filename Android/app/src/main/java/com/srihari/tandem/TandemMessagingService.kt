@@ -9,11 +9,7 @@ import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 
 /**
- * Wake-on-push entry point. The app otherwise runs no persistent service:
- * a high-priority FCM data message stamps the arrival time, starts the
- * companion service in short-lived (idle-timeout) mode, and RelayClient
- * measures push-arrival to connected from that stamp.
- *
+ * An optional push can accelerate reconnect while the user has sharing enabled.
  * Data payload: {"action":"wake","sentAt":"<epoch ms>"} — only non-sensitive
  * routing fields, never commands or credentials.
  */
@@ -54,7 +50,6 @@ class TandemMessagingService : FirebaseMessagingService() {
             Log.w(TAG, "wakelock failed", error)
         }
         val intent = Intent(this, CompanionService::class.java)
-            .putExtra(CompanionService.EXTRA_IDLE_MINUTES, 5)
         try {
             ContextCompat.startForegroundService(this, intent)
         } catch (error: Exception) {

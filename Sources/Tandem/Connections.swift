@@ -108,6 +108,49 @@ struct WirelessPage: View {
 
 struct ViewerPage: View {
     @ObservedObject var viewer: MacViewer
+    @ObservedObject var access: TrustedSharing
+    let target: ScreenPeer?
+    @State private var verifying = false
+    @State private var problem = ""
+    private var screenOff:Bool {
+        guard let target else { return false }
+        return access.reports.first { $0.matches(target) }?.screenOff == true
+    }
+    private var deviceTitle:String {
+        guard let target else { return "Use a session token" }
+        let name = UserDefaults.standard.string(forKey:"deviceName.node."+target.id) ?? ""
+        return name.isEmpty ? target.name : name
+    }
+    private var icon:String {
+        guard let target else { return "key" }
+        let saved = UserDefaults.standard.string(forKey:"deviceIcon.node."+target.id) ?? ""
+        return (DeviceGlyph(rawValue:saved) ?? .inferred(target.name)).rawValue
+    }
+    @MainActor private func connect(_ peer:ScreenPeer) async {
+        guard !verifying else { return }
+        verifying = true
+        defer { verifying = false }
+        problem = ""
+        if peer.os != "mac" {
+            guard let tool = Bundle.main.url(forAuxiliaryExecutable:"tandem-node"),
+                  let result = try? await ProcessRunner().run(tool,arguments:["check",peer.addr],timeout:9),
+                  result.succeeded,
+                  let verified = try? JSONDecoder().decode(ScreenPeer.self,from:Data(result.stdout.utf8)),
+                  verified == peer else {
+                problem = "Couldn’t verify this computer. Check that Tandem and Tailscale are running on it."
+                return
+            }
+        }
+        guard !Task.isCancelled else { return }
+        access.refresh()
+        guard let directory = access.directory, directory.computers.contains(peer) else {
+            problem = "This link has changed. Return to Access and refresh your devices."
+            return
+        }
+        viewer.connect(host:peer.addr,token:peer.os == "mac" ? directory.credential(from:directory.id,to:peer.id) : directory.key)
+    }
+    @State private var attempt = 0
+    @State private var startedAttempt = -1
     @AppStorage("macHost") private var host = ""
     @State private var token = ""
     @State private var legacy = false
@@ -115,7 +158,7 @@ struct ViewerPage: View {
         if viewer.connected {
             VStack(spacing:0) {
                 HStack {
-                    Text(viewer.status).font(.headline)
+                    Label(target == nil ? viewer.status : deviceTitle,systemImage:icon).font(.headline)
                     Spacer()
                     Toggle("Allow input",isOn:$viewer.control).toggleStyle(.switch)
                     Button("Disconnect") { viewer.disconnect() }.buttonStyle(ActionStyle())
@@ -123,19 +166,35 @@ struct ViewerPage: View {
                 Surface(view:viewer.view).background(.black)
             }
         } else {
-            SetupPage(title:"View a Mac",symbol:"desktopcomputer",summary:"On the other Mac, open Share this Mac and choose Private network. Enter the host name and session token shown there.") {
-                TextField("Mac name or IP address",text:$host)
-                SecureField("Session token",text:$token)
-                Toggle("Use original MiniCast ports",isOn:$legacy)
-                Text("Starts in view-only mode. Use Tailscale or a trusted LAN because MiniCast sends video and tokens without encryption.").foregroundStyle(Color.muted)
-                HStack {
-                    if viewer.connecting { ProgressView().controlSize(.small) }
-                    Button(viewer.connecting ? "Cancel" : "Connect") {
-                        if viewer.connecting { viewer.disconnect() }
-                        else { viewer.connect(host:host,token:token,basePort:legacy ? 47474 : 48474); token = "" }
-                    }.buttonStyle(ActionStyle(primary:true))
-                    Text(viewer.status).foregroundStyle(Color.muted)
+            SetupPage(title:deviceTitle,symbol:icon,summary:screenOff ? "Screen sharing is off on this computer." : "Sessions start in view-only mode.") {
+                if viewer.status != "Disconnected" { Text(target.map { viewer.status.replacingOccurrences(of:$0.addr,with:deviceTitle) } ?? viewer.status).foregroundStyle(Color.muted) }
+                if viewer.connecting {
+                    Button("Cancel") { viewer.disconnect() }.buttonStyle(ActionStyle())
+                } else if let target {
+                    if verifying { ProgressView("Verifying computer…") }
+                    if !problem.isEmpty { Text(problem).foregroundStyle(Color.muted) }
+                    if target.os == "mac" {
+                        Text("On \(deviceTitle), open Tandem → Share → Trusted Macs. Allow the Mac you’re connecting from and turn on “Keep this Mac available”.").foregroundStyle(Color.muted)
+                    }
+                    Button(screenOff ? "Try again" : "Reconnect") { attempt += 1 }
+                        .buttonStyle(ActionStyle(primary:true)).disabled(verifying)
+                } else {
+                    TextField("Mac name or IP address",text:$host)
+                    SecureField("Session token",text:$token)
+                    DisclosureGroup("Compatibility") {
+                        Toggle("Use original MiniCast ports",isOn:$legacy)
+                    }
+                    Text("Use Tailscale or a trusted LAN. Video and tokens travel without encryption.").foregroundStyle(Color.muted)
+                    Button("Connect") {
+                        viewer.connect(host:host,token:token,basePort:legacy ? 47474 : 48474)
+                        token = ""
+                    }.buttonStyle(ActionStyle(primary:true)).disabled(host.isEmpty || token.isEmpty)
                 }
+            }.task(id:attempt) {
+                guard let target, startedAttempt != attempt, !viewer.connecting, !viewer.connected,
+                      attempt > 0 || !screenOff else { return }
+                startedAttempt = attempt
+                await connect(target)
             }
         }
     }
@@ -146,13 +205,20 @@ struct SharePage: View {
     @ObservedObject var host: MacHost
     @ObservedObject var link: USBLink
     @State private var serial = ""
+    @AppStorage("trustedScreenStandby") private var automatic = false
     @State private var confirm = false
     var selected: AndroidDevice? {
         model.wired.first { $0.serial == serial } ?? (model.wired.count == 1 ? model.wired[0] : nil)
     }
     var active:Bool { host.running || host.starting || link.busy }
     var body: some View {
-        SetupPage(title:"Share this Mac",symbol:"rectangle.on.rectangle",summary:"View the main display on a phone or another Mac. Screen recording permission is required. Sharing stays active across tabs until you stop it or quit.") {
+        SetupPage(title:model.page == .standby ? "Trusted Macs" : "One-time session",symbol:"rectangle.on.rectangle",summary:"macOS requires Screen Recording permission to share your display.") {
+            if model.page == .standby {
+            TrustedPanel(access:model.trust, host:host)
+            } else if automatic {
+                Text("Turn off automatic sharing in Trusted Macs to start a one-time session.")
+                Button("Trusted Macs") { model.select(.standby) }
+            } else {
             Group {
                 Picker("Connection",selection:$model.usbOnly) {
                     Text("USB only").tag(true)
@@ -180,20 +246,22 @@ struct SharePage: View {
                 Toggle("Allow mouse and keyboard control",isOn:$model.allowControl).toggleStyle(.switch)
             }.disabled(active)
             if host.running {
-                LabeledContent("Host",value:model.usbOnly ? "127.0.0.1" : (SCDynamicStoreCopyLocalHostName(nil) as String? ?? ProcessInfo.processInfo.hostName.replacingOccurrences(of:".local",with:"")) + ".local").textSelection(.enabled)
+                if model.usbOnly { Label("Connected by USB",systemImage:"cable.connector") }
+                else { LabeledContent("Host",value:(SCDynamicStoreCopyLocalHostName(nil) as String? ?? ProcessInfo.processInfo.hostName.replacingOccurrences(of:".local",with:"")) + ".local").textSelection(.enabled) }
                 LabeledContent("Session token") {
                     Text(model.shareToken).font(.system(size:18,weight:.semibold,design:.monospaced)).textSelection(.enabled).foregroundStyle(Color.sea)
                 }
-                Text("Open View a Mac on the other device and enter the token.").foregroundStyle(Color.muted)
+                Text("On the other Mac, choose Access → Use a session token.").foregroundStyle(Color.muted)
             }
             HStack {
                 Button(active ? "Stop sharing" : "Start sharing") { if active { model.stopSharing() } else { start() } }
                     .buttonStyle(ActionStyle(primary:!active,destructive:active)).disabled(!active && model.usbOnly && selected == nil)
                 Text(link.error.isEmpty ? host.status : link.error).foregroundStyle(Color.muted)
             }
+            }
             HStack {
                 Button("Screen recording settings") { open("ScreenCapture") }.buttonStyle(.link)
-                if model.allowControl { Button("Accessibility settings") { open("Accessibility") }.buttonStyle(.link) }
+                if model.allowControl || automatic { Button("Accessibility settings") { open("Accessibility") }.buttonStyle(.link) }
             }
         }
     }
@@ -218,9 +286,9 @@ struct SharePage: View {
 struct AgentPage: View {
     @ObservedObject var relay: Relay
     var body: some View {
-        SetupPage(title:"Agent access",symbol:"point.3.connected.trianglepath.dotted",summary:"Pair the Android app to use phone tools without USB debugging. Only grant the permissions you need. Unlock requests require your approval on the phone.") {
+        SetupPage(title:"Phone access",symbol:"iphone",summary:"Paired phones connect automatically while Tandem is running. You can close this window and keep using your phone.") {
             HStack {
-                Button(relay.running ? "Stop relay" : "Start relay") {
+                Button(relay.running ? "Turn off phone access" : "Connect phone") {
                     // Remembered, so a paired phone reconnects after Tandem restarts.
                     UserDefaults.standard.set(!relay.running, forKey: "relayOn")
                     if relay.running { relay.stop() } else { relay.start() }
@@ -245,12 +313,10 @@ struct AgentPage: View {
                 if !relay.code.isEmpty {
                     Text(relay.code).tracking(7).font(.system(size:38,weight:.semibold,design:.monospaced)).foregroundStyle(Color.sea)
                     Text("In Tandem on Android, enter this code under Phone access. It works once for five minutes on your local network.").foregroundStyle(Color.muted)
-                } else { Text("Restart the relay to get a new code. Paired phones can reconnect without a code.") }
+                } else {
+                    Button("Pair a new phone") { relay.start(pairingRequested:true) }.buttonStyle(ActionStyle())
+                }
             }
-            Divider()
-            Text("Command line").font(.headline)
-            Text("Use the included client for device actions, diagnostics and MCP.").foregroundStyle(Color.muted)
-            Text("\"\(Bundle.main.bundlePath)/Contents/MacOS/tandemctl\" --help").font(.system(.callout,design:.monospaced)).textSelection(.enabled)
         }
     }
 }

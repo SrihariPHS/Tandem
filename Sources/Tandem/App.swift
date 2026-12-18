@@ -5,22 +5,64 @@ import PhoneStream
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     let model = Workspace()
-    /// The bundled tandem-node: links this Mac with your other computers and
-    /// phones, and serves the Tandem web app. If one is already running
-    /// (installed as a login agent), this copy exits at once: the port is taken.
+    // A login agent owns its own lifetime. Never spawn a second node over it.
+    private var managed: Bool {
+        FileManager.default.fileExists(atPath: NSHomeDirectory() + "/Library/LaunchAgents/com.srihari.tandem-node.plist")
+    }
+    private let service = "gui/\(getuid())/com.srihari.tandem-node"
+    private func launchctl(_ args: String...) -> Bool {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        p.arguments = args
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        do { try p.run(); p.waitUntilExit(); return p.terminationStatus == 0 }
+        catch { return false }
+    }
+    func setComputerAccess(_ enabled: Bool) {
+        if managed {
+            let domain = "gui/\(getuid())"
+            let plist = NSHomeDirectory() + "/Library/LaunchAgents/com.srihari.tandem-node.plist"
+            guard launchctl(enabled ? "enable" : "disable", service) else { NSSound.beep(); return }
+            if enabled {
+                if !launchctl("print",service) && !launchctl("bootstrap",domain,plist) { NSSound.beep(); return }
+            } else if launchctl("print",service) && !launchctl("bootout",service) {
+                _ = launchctl("enable",service)
+                NSSound.beep()
+                return
+            }
+        } else if enabled { startNode() }
+        else if node?.isRunning == true { node?.terminate() }
+        UserDefaults.standard.set(!enabled, forKey:"computerAccessOff")
+        if model.trust.automatic {
+            if enabled { model.trust.resume(model.host) }
+            else { model.host.stop(); model.trust.message = "Computer Access is off." }
+        }
+    }
     private var node: Process?
     func applicationDidFinishLaunching(_ notification: Notification) {
         if !model.previewLayout && UserDefaults.standard.bool(forKey: "relayOn") { model.relay.start() }
-        guard !model.previewLayout, let url = Bundle.main.url(forAuxiliaryExecutable: "tandem-node") else { return }
+        if !managed && !UserDefaults.standard.bool(forKey:"computerAccessOff") { startNode() }
+        if !model.previewLayout { model.trust.resume(model.host) }
+    }
+    private func startNode() {
+        guard node?.isRunning != true, !model.previewLayout, let url = Bundle.main.url(forAuxiliaryExecutable: "tandem-node") else { return }
         let p = Process()
         p.executableURL = url
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         if (try? p.run()) != nil { node = p }
     }
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        // Keep trusted phone access available without leaving a window open.
+        !model.relay.running && !model.trust.automatic && !model.host.running
+    }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows visible: Bool) -> Bool {
+        if !visible { sender.windows.first(where: { $0.canBecomeMain })?.makeKeyAndOrderFront(nil) }
+        return true
+    }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        node?.terminate()
+        if node?.isRunning == true { node?.terminate() }
         Task {
             await model.shutdown()
             sender.reply(toApplicationShouldTerminate: true)
@@ -29,10 +71,11 @@ import PhoneStream
     }
 }
 @main struct TandemApp: App {
+    @AppStorage("computerAccessOff") private var computerAccessOff = false
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     var body: some Scene {
         Window("Tandem", id: "primary") {
-            Dashboard(model: delegate.model, host: delegate.model.host, relay: delegate.model.relay)
+            Dashboard(model: delegate.model, host: delegate.model.host, relay: delegate.model.relay, setAccess:delegate.setComputerAccess)
                 .frame(minWidth: 930, minHeight: 630)
 
         }
@@ -41,8 +84,10 @@ import PhoneStream
         .commands {
             CommandGroup(replacing: .newItem) {}
             CommandMenu("Connection") {
+                Toggle("Computer Access", isOn: Binding(get: { !computerAccessOff }, set: { delegate.setComputerAccess($0) }))
+                Divider()
                 Button("Refresh Devices") { Task { await delegate.model.refresh(force:true) } }.keyboardShortcut("r")
-                Button("Stop All Sessions") { Task { await delegate.model.shutdown() } }.keyboardShortcut(".",modifiers:[.command,.shift])
+                Button("Stop All Sessions") { Task { await delegate.model.stopAll() } }.keyboardShortcut(".",modifiers:[.command,.shift])
             }
         }
     }
@@ -65,7 +110,7 @@ struct DeviceArt: View {
     private static let images:[String:NSImage] = {
         let source = URL(fileURLWithPath:#filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("node/web")
-        return Dictionary(uniqueKeysWithValues:["pair","phone","laptop","icon-192"].compactMap { name in
+        return Dictionary(uniqueKeysWithValues:["phone","icon-192"].compactMap { name in
             let url = Bundle.main.url(forResource:name,withExtension:"png") ?? source.appendingPathComponent(name+".png")
             return NSImage(contentsOf:url).map { (name,$0) }
         })
@@ -106,6 +151,7 @@ struct Dashboard: View {
     @ObservedObject var model: Workspace
     @ObservedObject var host: MacHost
     @ObservedObject var relay: Relay
+    var setAccess: (Bool) -> Void = { _ in }
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Namespace private var selection
     var body: some View {
@@ -114,26 +160,20 @@ struct Dashboard: View {
                 HStack(spacing:9) {
                     Mark().frame(width:29,height:29)
                     Text("Tandem").font(.system(size:19,weight:.bold)).tracking(-0.6)
-                    Spacer()
-                    if host.running || relay.running {
-                        Button { Task { await model.shutdown() } } label: { Label("Stop all",systemImage:"stop.circle.fill") }.buttonStyle(.plain).foregroundStyle(.red).help("Stop all sessions")
+                    if model.page != model.page.root {
+                        Button { model.select(model.page.root) } label: {
+                            Label("Back", systemImage:"chevron.left")
+                        }.keyboardShortcut("[",modifiers:.command)
                     }
-                    Menu {
-                        Button("All devices in browser",systemImage:"safari") {
-                            if let url = URL(string:"http://localhost:48480") { NSWorkspace.shared.open(url) }
-                        }
-                        Button("Pair over Wi-Fi",systemImage:"wifi") { model.select(.wireless) }
-                        Button("Agent access",systemImage:"point.3.connected.trianglepath.dotted") { model.select(.access) }
-                        Divider()
-                        Button("Refresh devices",systemImage:"arrow.clockwise") { Task { await model.refresh(force:true) } }
-                    } label: {
-                        Image(systemName:"ellipsis.circle").imageScale(.large).font(.system(size:21)).frame(width:36,height:36)
-                    }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("All devices and agent access").accessibilityLabel("More options")
+                    Spacer()
+                    Button { Task { model.trust.refresh(); await model.trust.checkDevices(); await model.refresh(force:true) } } label: {
+                        Image(systemName:"arrow.clockwise").frame(width:32,height:32)
+                    }.buttonStyle(.plain).help("Refresh devices").accessibilityLabel("Refresh devices")
                 }
                 HStack(spacing:2) {
-                    mode("Phone","iphone",.phone)
-                    mode("View a Mac","laptopcomputer",.viewer)
-                    mode("Share","rectangle.on.rectangle",.share)
+                    mode("Access","rectangle.connected.to.line.below",.home)
+                    mode("Share","square.and.arrow.up",.share)
+                    mode("Settings","gearshape",.settings)
                 }.padding(4).background(Color.primary.opacity(0.055),in:Capsule())
             }.padding(.horizontal,28).padding(.top,26).padding(.bottom,10)
             if model.page == .phone && model.devices.count > 1 {
@@ -145,25 +185,31 @@ struct Dashboard: View {
             }
             Group {
                 switch model.page {
+                case .home, .share, .settings:
+                    LibraryPage(model:model, access:model.trust, relay:relay, host:host, setAccess:setAccess)
                 case .phone: PhonePage(model:model, phone:model.phone)
                 case .wireless: WirelessPage(model:model)
-                case .viewer: ViewerPage(viewer:model.viewer)
-                case .share: SharePage(model:model, host:host, link:model.sharing)
+                case .linked(let peer): ViewerPage(viewer:model.viewer, access:model.trust, target:peer)
+                case .viewer: ViewerPage(viewer:model.viewer, access:model.trust, target:nil)
+                case .standby, .session: SharePage(model:model, host:host, link:model.sharing)
                 case .access: AgentPage(relay:relay)
                 }
             }.frame(maxWidth:.infinity,maxHeight:.infinity)
         }.background(Color.night.ignoresSafeArea()).tint(.sea)
-        .overlay(alignment:.topTrailing) {
-            if relay.running { Circle().fill(.green).frame(width:7,height:7).padding(.top,32).padding(.trailing,28).allowsHitTesting(false) }
-        }
         .task {
             guard !model.previewLayout else { return }
             while !Task.isCancelled {
-                await model.refresh()
+                if (NSApp.isActive && [.home,.phone,.wireless,.session].contains(model.page)) || model.recovering || model.phone.connected || model.sharing.serial != nil {
+                    await model.refresh()
+                }
                 try? await Task.sleep(for:.seconds(4))
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in
+            if !model.previewLayout { Task { await model.refresh() } }
+        }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.didWakeNotification)) { _ in
+            if model.trust.automatic && !host.running && !host.starting { model.trust.resume(host) }
             Task { await model.refresh(force:true) }
         }
         .onReceive(Timer.publish(every:1,on:.main,in:.common).autoconnect()) { _ in relay.tick() }
@@ -172,7 +218,7 @@ struct Dashboard: View {
         }
     }
     func mode(_ title:String,_ symbol:String,_ page:Destination) -> some View {
-        let active = model.page == page || (page == .phone && model.page == .wireless)
+        let active = model.page.root == page
         return Button { model.select(page) } label: {
             Label(title,systemImage:symbol).font(.system(size:13,weight:.semibold))
                 .padding(.horizontal,17).frame(height:33)

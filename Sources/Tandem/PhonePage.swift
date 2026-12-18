@@ -81,11 +81,8 @@ struct PhonePage: View {
     var onboarding: some View {
         VStack(spacing:0) {
             Spacer(minLength:8)
-            DeviceArt(name:"pair").frame(maxWidth:490,maxHeight:325)
-                .shadow(color:.black.opacity(0.13),radius:12,y:10)
-                .background(alignment:.bottom) {
-                    Ellipse().fill(RadialGradient(colors:[.black.opacity(0.15),.clear],center:.center,startRadius:0,endRadius:175)).frame(width:350,height:350).scaleEffect(x:1,y:0.07).frame(height:20).offset(y:-24)
-                }
+            Image(systemName:"iphone").font(.system(size:80,weight:.light)).foregroundStyle(Color.sea)
+                .padding(32).background(Color.sea.opacity(0.09),in:RoundedRectangle(cornerRadius:38)).padding(.bottom,20)
             Text(model.recovering ? "Phone disconnected" : model.device == nil ? "Connect your phone" : "Check your phone")
                 .font(.system(size:34,weight:.bold)).tracking(-1.1).padding(.top,8)
             Text(model.issue ?? (model.recovering ? "Reconnect the same phone within a minute to resume mirroring. Recording stays off." : model.device == nil ? "Plug in your Android phone with a data cable, or pair it over Wi-Fi." : "Unlock your phone and allow USB debugging on this Mac."))

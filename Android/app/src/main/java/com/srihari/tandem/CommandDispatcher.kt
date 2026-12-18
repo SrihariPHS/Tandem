@@ -36,10 +36,6 @@ class CommandDispatcher(private val context: Context) {
             "key", "global", "launch", "openUrl", "open", "clipboard",
             "notifications", "apps", "act"
         )
-
-        /** Last time any command ran; the service uses it for idle shutdown. */
-        @Volatile
-        var lastCommandAtMs: Long = System.currentTimeMillis()
     }
 
     // One worker keeps commands serialized; the deadline keeps a hung native
@@ -66,7 +62,6 @@ class CommandDispatcher(private val context: Context) {
     }
 
     fun handle(request: JSONObject): JSONObject {
-        lastCommandAtMs = System.currentTimeMillis()
         val id = request.optString("id")
         val command = request.optString("cmd")
         val arguments = request.optJSONObject("args") ?: JSONObject()
@@ -75,22 +70,18 @@ class CommandDispatcher(private val context: Context) {
         val future = executor.submit<Any> { execute(command, arguments) }
         return try {
             val result = future.get(timeoutMillis(command, arguments), TimeUnit.MILLISECONDS)
-            lastCommandAtMs = System.currentTimeMillis() // idle window runs from completion
             response.put("ok", true).put("result", result)
         } catch (_: TimeoutException) {
             // Cancel so queued work never executes stale after the agent
             // was told it failed.
             future.cancel(true)
-            lastCommandAtMs = System.currentTimeMillis()
             response.put("ok", false).put("error", "timed out (native call cancelled)")
         } catch (error: ExecutionException) {
-            lastCommandAtMs = System.currentTimeMillis()
             val cause = error.cause
             response.put(
                 "ok", false
             ).put("error", cause?.message ?: cause?.javaClass?.simpleName ?: "failed")
         } catch (error: Exception) {
-            lastCommandAtMs = System.currentTimeMillis()
             response.put("ok", false)
                 .put("error", error.message ?: error.javaClass.simpleName)
         }

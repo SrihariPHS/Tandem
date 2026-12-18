@@ -13,6 +13,33 @@ public final class MacHost: NSObject, ObservableObject, SCStreamOutput, SCStream
     private var listeners = [NWListener]()
     private var ready = 0
     private var token = Data()
+    private var trusted: [String:Data]?
+    private var activeAddress: String?
+    public var onViewer: ((String, Bool) -> Void)?
+    private func address(_ c: NWConnection) -> String? {
+        guard case .hostPort(let host, _) = c.endpoint else { return nil }
+        switch host {
+        case .ipv4(let ip): return ip.debugDescription
+        case .ipv6(let ip):
+            let b = ip.rawValue
+            if b.prefix(12) == Data(repeating:0,count:10) + Data([255,255]) {
+                return IPv4Address(Data(b.suffix(4)))?.debugDescription
+            }
+            return ip.debugDescription
+        default: return nil
+        }
+    }
+    static func accepts(_ payload: Data, from ip: String, trusted: [String:Data]?, session: Data) -> Bool {
+        if let trusted {
+            guard let expected = trusted[ip] else { return false }
+            return StreamWire.tokenMatches(payload, token:expected)
+        }
+        return StreamWire.tokenMatches(payload, token:session)
+    }
+    private func viewerLeft() {
+        if let activeAddress, trusted != nil { onViewer?(activeAddress,false) }
+        activeAddress = nil
+    }
     private var loopback = true
     private var allowInput = false
     private var controlConn: NWConnection?
@@ -39,9 +66,10 @@ public final class MacHost: NSObject, ObservableObject, SCStreamOutput, SCStream
         return try NWListener(using:params, on:number)
     }
 
-    public func start(token: String, usbOnly: Bool, allowInput: Bool, basePort: UInt16 = 48474) {
+    public func start(token: String, usbOnly: Bool, allowInput: Bool, basePort: UInt16 = 48474, trusted: [String:Data]? = nil) {
         stop()
-        guard let key = StreamWire.tokenData(token), key.count >= 12 else {
+        let key = StreamWire.tokenData(token) ?? Data()
+        guard trusted.map({ !$0.isEmpty && $0.values.allSatisfy { $0.count >= 12 } }) ?? (key.count >= 12) else {
             status = "Use a token of at least 12 characters."
             return
         }
@@ -54,6 +82,7 @@ public final class MacHost: NSObject, ObservableObject, SCStreamOutput, SCStream
             return
         }
         guard basePort > 0, basePort < .max else { status = "Invalid port"; return }
+        self.trusted = trusted
         self.token = key
         self.loopback = usbOnly
         self.allowInput = allowInput
@@ -93,6 +122,8 @@ public final class MacHost: NSObject, ObservableObject, SCStreamOutput, SCStream
     }
 
     public func stop() {
+        viewerLeft()
+        trusted = nil
         generation = UUID()
         listeners.forEach { $0.cancel() }
         listeners.removeAll()
@@ -125,6 +156,7 @@ public final class MacHost: NSObject, ObservableObject, SCStreamOutput, SCStream
         peers.removeValue(forKey: ObjectIdentifier(c))
         c.cancel()
         if c === controlConn {
+            viewerLeft()
             releasePointer()
             controlConn = nil
             if let videoConn { close(videoConn) }
@@ -142,7 +174,9 @@ public final class MacHost: NSObject, ObservableObject, SCStreamOutput, SCStream
             guard let data, let messages = try? parser.feed(data) else { self.close(c); return }
             for (type, payload) in messages {
                 if c !== self.controlConn && c !== self.videoConn {
-                    guard type == Msg.auth, StreamWire.tokenMatches(payload, token: self.token),
+                    guard let ip = self.address(c), type == Msg.auth,
+                          Self.accepts(payload, from:ip, trusted:self.trusted, session:self.token),
+                          !video || self.activeAddress == ip,
                           video ? self.videoConn == nil && self.controlConn != nil : self.controlConn == nil else {
                         c.send(content: frame(Msg.authFail, Data()), completion: .contentProcessed { _ in self.close(c) })
                         return
@@ -151,6 +185,8 @@ public final class MacHost: NSObject, ObservableObject, SCStreamOutput, SCStream
                     if video { self.videoConn = c }
                     else {
                         self.controlConn = c
+                        self.activeAddress = ip
+                        if self.trusted != nil { self.onViewer?(ip,true) }
                         reply.appendBE(UInt16(clamping: self.captureW))
                         reply.appendBE(UInt16(clamping: self.captureH))
                         reply.append(30)

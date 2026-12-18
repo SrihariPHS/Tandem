@@ -64,7 +64,7 @@ func (h *Host) Listen(port int) error {
 				}
 				go h.serve(c, video)
 			}
-		}(ln, video)
+		}(guardedListener{ln, accessPath()}, video)
 	}
 	return nil
 }

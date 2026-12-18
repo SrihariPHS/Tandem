@@ -5,11 +5,20 @@ import MacStream
 import PhoneStream
 import MotoMirrorCore
 
-enum Destination: Hashable { case phone, wireless, viewer, share, access }
+enum Destination: Hashable { case linked(ScreenPeer)
+    case home, phone, wireless, viewer, share, access, settings, standby, session
+    var root: Destination {
+        switch self {
+        case .session, .standby, .share: return .share
+        case .settings: return .settings
+        default: return .home
+        }
+    }
+}
 
 @MainActor final class Workspace: ObservableObject {
     var previewLayout = false
-    @Published var page = Destination.phone
+    @Published var page = Destination.home
     @Published var serial: String?
     @Published var devices = [AndroidDevice]()
     @Published var details: DeviceDetails?
@@ -24,6 +33,7 @@ enum Destination: Hashable { case phone, wireless, viewer, share, access }
     @Published var allowControl = false
     let phone = PhoneViewer()
     let viewer = MacViewer()
+    let trust = TrustedSharing()
     let host = MacHost()
     let sharing = USBLink()
     let relay = Relay()
@@ -166,6 +176,10 @@ enum Destination: Hashable { case phone, wireless, viewer, share, access }
         host.stop()
         Task { await sharing.close() }
     }
+    func stopAll() async {
+        trust.automatic = false
+        await shutdown()
+    }
     func shutdown() async {
         stopMirror()
         viewer.disconnect()
@@ -230,7 +244,8 @@ enum Destination: Hashable { case phone, wireless, viewer, share, access }
 }
 
 @MainActor final class Relay: ObservableObject {
-    @Published var status = "Relay off"
+    @Published var phoneName = UserDefaults.standard.string(forKey:"lastPhoneModel") ?? "Android phone"
+    @Published var status = "Phone access off"
     @Published var code = ""
     @Published var running = false
     @Published var connected = false
@@ -244,7 +259,7 @@ enum Destination: Hashable { case phone, wireless, viewer, share, access }
     private var server: CompanionRelay?
     private var config: CompanionConfig?
     private var generation = UUID()
-    func start() {
+    func start(pairingRequested: Bool = false) {
         stop()
         do {
             var settings: CompanionConfig
@@ -261,7 +276,7 @@ enum Destination: Hashable { case phone, wireless, viewer, share, access }
                 throw MotoMirrorError.invalidInput("Use tandemctl for custom relay configurations.")
             }
             config = settings
-            let pairing = String(format:"%06d", Int.random(in:0...999999))
+            let pairing = pairingRequested ? String(format:"%06d", Int.random(in:0...999999)) : ""
             let id = generation
             var wake: CompanionRelay.WakeHandler?
             if let fcm = try? FCMClient.load() { wake = { token in _ = try await fcm.sendWake(deviceToken: token) } }
@@ -286,17 +301,26 @@ enum Destination: Hashable { case phone, wireless, viewer, share, access }
                     Task { @MainActor [weak self] in if self?.generation == id { self?.endShare() } }
                 }
             }
-            let relay = CompanionRelay(port: port, token: settings.token, phoneToken: scoped, pairingCode: pairing, wakePhone: wake, onScreen: onScreen) { [weak self] event in
+            let relay = CompanionRelay(port: port, token: settings.token, phoneToken: scoped,
+                persistRevocation: { try CompanionConfig.rotatePhoneToken(previous: $0, replacement: $1) },
+                pairingCode: pairing.isEmpty ? nil : pairing, wakePhone: wake, onScreen: onScreen) { [weak self] event in
                 Task { @MainActor [weak self] in
                     guard let self, self.generation == id else { return }
-                    if event.hasPrefix("Relay listening") { self.status = event; self.code = pairing }
+                    if event.hasPrefix("Phone connected: ") {
+                        let name = String(event.dropFirst("Phone connected: ".count).prefix(64))
+                        if !name.isEmpty && name != "Android" {
+                            self.phoneName = name
+                            UserDefaults.standard.set(name,forKey:"lastPhoneModel")
+                        }
+                    }
+                    if event.hasPrefix("Relay listening") { self.status = "Waiting for your phone"; self.code = pairing }
                     if event.hasPrefix("Relay failed") { self.stop(); self.status = event }
                     if event.hasPrefix("Paired") || event.hasPrefix("Pairing code") { self.code = "" }
                 }
             }
             try relay.start()
             server = relay
-            status = "Starting relay…"
+            status = "Connecting…"
             expires = Date().addingTimeInterval(300)
             running = true
         } catch { status = error.localizedDescription }
@@ -335,7 +359,7 @@ enum Destination: Hashable { case phone, wireless, viewer, share, access }
         connected = false
         waiting = false
         response = ""
-        status = "Relay off"
+        status = "Phone access off"
         code = ""
     }
 }

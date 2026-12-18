@@ -25,6 +25,12 @@ var version = "dev"
 const usage = `Tandem node: see and control your computers and phone from any of them.
 
   tandem-node               start (web app at http://localhost:48480)
+  tandem-node ssh           check SSH on port 22 (setup opens Mac settings or enables installed sshd on Linux/Windows)
+  tandem-node access        show per-device policy (allow NODE_ID, revoke NODE_ID, restrict, household)
+  tandem-node status        local readiness as JSON
+  tandem-node devices       all devices as JSON
+  tandem-node link NAME     verify and remember a computer via the local node
+  tandem-node check NAME    verify a private peer by name or IP without saving it
   tandem-node key           show this household's key and a join link
   tandem-node join KEY      use the key from your other devices
   tandem-node install       start automatically when you sign in
@@ -42,6 +48,18 @@ func main() {
 	args := os.Args[1:]
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		switch args[0] {
+		case "ssh":
+			if err := sshCommand(args[1:]); err != nil {
+				fail("%v", err)
+			}
+		case "access":
+			if err := accessCommand(cfg, args[1:]); err != nil {
+				fail("%v", err)
+			}
+		case "status", "devices", "check", "link":
+			if err := agentCommand(cfg, args); err != nil {
+				fail("%v", err)
+			}
 		case "key":
 			fmt.Printf("Key: %s\nOn another device:  tandem-node join %s\nIn a browser:       http://%s:48480/#k=%s\n",
 				cfg.Key, cfg.Key, lanAddr(), cfg.Key)
@@ -93,12 +111,7 @@ func serve(cfg *Config, webPort, hostPort int, share bool) {
 		s.hostError = "Screen sharing is turned off on this computer."
 	case runtime.GOOS == "darwin":
 		// Macs share through the Tandem app or MiniCastHost; point others at it.
-		go func() {
-			for {
-				s.setHosting(macHostPort())
-				time.Sleep(5 * time.Second)
-			}
-		}()
+		s.probe = macHostPort
 	default:
 		if _, err := captureCommand(context.Background(), 1920); err != nil {
 			s.hostError = err.Error()
@@ -118,7 +131,7 @@ func serve(cfg *Config, webPort, hostPort int, share bool) {
 		log.Printf("Sharing this screen on ports %d and %d", hostPort, hostPort+1)
 	}
 	s.disc = &Discovery{self: func() Beacon {
-		port, _ := s.hosting()
+		port, _ := s.cachedHosting()
 		return Beacon{Tandem: 1, ID: cfg.ID, Name: cfg.Name, OS: osName(), Web: webPort, Host: port, Hint: keyHint(cfg.Key)}
 	}}
 	if err := s.disc.Start(); err != nil {
@@ -130,20 +143,49 @@ func serve(cfg *Config, webPort, hostPort int, share bool) {
 	}
 	log.Printf("Tandem is ready: open http://localhost:%d", webPort)
 	srv := &http.Server{Handler: s.Routes(), ReadHeaderTimeout: 10 * time.Second}
-	log.Fatal(srv.Serve(ln))
+	log.Fatal(srv.Serve(guardedListener{ln, accessPath()}))
 }
 
-// macHostPort finds the screen host already running on this Mac: MiniCastHost
-// (47474) or the Tandem app (48474). Both speak the same protocol.
+// MiniCast replaces its control client on accept, before authentication.
+// A periodic TCP probe would disconnect the viewer every five seconds.
 func macHostPort() (int, string) {
-	for _, port := range []int{47474, 48474} {
-		c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 400*time.Millisecond)
-		if err == nil {
-			c.Close()
-			return port, ""
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "/usr/sbin/lsof", "-nP", "-a", "-u", fmt.Sprint(os.Getuid()),
+		"-iTCP:47474-47475", "-iTCP:48474-48475", "-sTCP:LISTEN", "-Fpcn").Output()
+	if err != nil && len(out) == 0 {
+		if e, ok := err.(*exec.ExitError); !ok || e.ExitCode() != 1 {
+			return 0, "Could not check screen sharing on this Mac."
 		}
 	}
-	return 0, "Turn on screen sharing in the Tandem app on this Mac."
+	return macListeners(string(out))
+}
+
+func macListeners(list string) (int, string) {
+	// Both sockets must belong to the same host. Never send the household
+	// key to an unrelated listener or a USB-only Tandem session.
+	var name string
+	var control, video, native bool
+	for _, line := range strings.Split(list, "\n") {
+		switch {
+		case strings.HasPrefix(line, "p"):
+			name, control, video = "", false, false
+		case strings.HasPrefix(line, "c"):
+			name = line[1:]
+		case name == "MiniCastHost":
+			control = control || line == "n*:47474"
+			video = video || line == "n*:47475"
+			if control && video {
+				return 47474, ""
+			}
+		case name == "Tandem" && line == "n*:48474":
+			native = true
+		}
+	}
+	if native {
+		return 0, "Open View a Mac in Tandem and use the session token shown by the sharing Mac."
+	}
+	return 0, "Start MiniCastHost for browser access, or share directly in Tandem."
 }
 
 // lanAddr is this machine's address on the local network: a private IPv4 on
@@ -225,7 +267,7 @@ WantedBy=graphical-session.target
 		if err := os.WriteFile(p, []byte(unit), 0o644); err != nil {
 			return err
 		}
-		for _, args := range [][]string{{"daemon-reload"}, {"enable", "--now", "tandem-node"}} {
+		for _, args := range [][]string{{"daemon-reload"}, {"enable", "tandem-node"}, {"restart", "tandem-node"}} {
 			if out, err := exec.Command("systemctl", append([]string{"--user"}, args...)...).CombinedOutput(); err != nil {
 				return fmt.Errorf("systemctl %s: %s", args[0], out)
 			}

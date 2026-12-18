@@ -26,6 +26,8 @@ import (
 type Phones struct {
 	adb, server, version string
 	mu                   sync.Mutex
+	scanMu               sync.Mutex
+	scanned              time.Time
 	list                 []PhoneInfo
 	sessions             map[string]*phoneSession
 }
@@ -55,9 +57,7 @@ func NewPhones() *Phones {
 			}
 		}
 	}
-	if p.adb != "" {
-		go p.watch()
-	}
+
 	return p
 }
 
@@ -91,33 +91,39 @@ func (p *Phones) Ready() string {
 	return ""
 }
 
-func (p *Phones) watch() {
-	for {
-		out, err := exec.Command(p.adb, "devices", "-l").Output()
-		var list []PhoneInfo
-		if err == nil {
-			for _, line := range strings.Split(string(out), "\n")[1:] {
-				f := strings.Fields(line)
-				if len(f) < 2 || f[1] != "device" {
-					continue
-				}
-				name := f[0]
-				for _, kv := range f[2:] {
-					if v, ok := strings.CutPrefix(kv, "model:"); ok {
-						name = strings.ReplaceAll(v, "_", " ")
-					}
-				}
-				list = append(list, PhoneInfo{Serial: f[0], Name: name})
-			}
-		}
-		p.mu.Lock()
-		p.list = list
-		p.mu.Unlock()
-		time.Sleep(3 * time.Second)
+func (p *Phones) scan() {
+	p.scanMu.Lock()
+	defer p.scanMu.Unlock()
+	if p.adb == "" || time.Since(p.scanned) < 3*time.Second {
+		return
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, p.adb, "devices", "-l").Output()
+	var list []PhoneInfo
+	if err == nil {
+		for _, line := range strings.Split(string(out), "\n")[1:] {
+			f := strings.Fields(line)
+			if len(f) < 2 || f[1] != "device" {
+				continue
+			}
+			name := f[0]
+			for _, kv := range f[2:] {
+				if v, ok := strings.CutPrefix(kv, "model:"); ok {
+					name = strings.ReplaceAll(v, "_", " ")
+				}
+			}
+			list = append(list, PhoneInfo{Serial: f[0], Name: name})
+		}
+	}
+	p.mu.Lock()
+	p.list = list
+	p.mu.Unlock()
+	p.scanned = time.Now()
 }
 
 func (p *Phones) List() []PhoneInfo {
+	p.scan()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return append([]PhoneInfo(nil), p.list...)

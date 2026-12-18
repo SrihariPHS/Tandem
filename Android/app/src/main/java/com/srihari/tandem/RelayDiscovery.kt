@@ -45,7 +45,7 @@ object RelayDiscovery {
             }
 
             override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-                if (serviceInfo.serviceType != SERVICE_TYPE) return
+                if (serviceInfo.serviceType.trimEnd('.') != SERVICE_TYPE) return
                 try {
                     nsd.resolveService(serviceInfo, resolveListener)
                 } catch (_: Exception) {

@@ -10,29 +10,53 @@ for n in [16,32,128,256,512] {
         let ctx = NSGraphicsContext.current!.cgContext
         ctx.scaleBy(x:CGFloat(side)/1024,y:CGFloat(side)/1024)
         func color(_ r:CGFloat, _ g:CGFloat, _ b:CGFloat) -> NSColor { NSColor(srgbRed:r/255,green:g/255,blue:b/255,alpha:1) }
-        let bg = NSBezierPath(roundedRect:NSRect(x:75,y:75,width:874,height:874),xRadius:203,yRadius:203)
-        NSGradient(colors:[color(36,28,100),color(92,76,215),color(162,150,255)])!.draw(in:bg,angle:72)
-        NSColor.white.withAlphaComponent(0.28).setStroke()
-        bg.lineWidth = 5
+        let bg = NSBezierPath(roundedRect:NSRect(x:94,y:94,width:836,height:836),xRadius:194,yRadius:194)
+        // Frosted porcelain tile. Leave the outside transparent, including at Dock sizes.
+        color(244,248,255).withAlphaComponent(0.96).setFill()
+        bg.fill()
+        NSColor.white.withAlphaComponent(0.94).setStroke()
+        bg.lineWidth = 6
         bg.stroke()
-        func pane(_ rect:NSRect,_ radius:CGFloat,_ start:NSColor,_ end:NSColor) {
-            let path = NSBezierPath(roundedRect:rect,xRadius:radius,yRadius:radius)
-            ctx.saveGState()
-            ctx.setShadow(offset:CGSize(width:0,height:-23),blur:48,color:NSColor.black.withAlphaComponent(0.28).cgColor)
-            start.setFill()
-            path.fill()
-            ctx.restoreGState()
-            NSGradient(starting:start,ending:end)!.draw(in:path,angle:60)
-            NSColor.white.withAlphaComponent(0.6).setStroke()
-            path.lineWidth = 6
-            path.stroke()
+        ctx.translateBy(x:512,y:512)
+        ctx.rotate(by:CGFloat.pi/5)
+        let band:CGFloat = side <= 32 ? 86 : 80
+        func link(_ x:CGFloat,_ y:CGFloat) -> NSBezierPath {
+            let rect = CGRect(x:x-211,y:y-146,width:422,height:292)
+            let path = NSBezierPath(roundedRect:rect,xRadius:140,yRadius:140)
+            path.append(NSBezierPath(roundedRect:rect.insetBy(dx:band,dy:band),xRadius:140-band,yRadius:140-band))
+            path.windingRule = .evenOdd
+            return path
         }
-        pane(NSRect(x:191,y:380,width:554,height:379),76,color(179,175,255),.white)
-        pane(NSRect(x:236,y:425,width:464,height:289),40,color(89,69,211),color(148,147,255))
-        pane(NSRect(x:552,y:237,width:272,height:433),66,color(253,156,113),color(255,230,190))
-        let bar=NSBezierPath(roundedRect:NSRect(x:631,y:270,width:114,height:14),xRadius:7,yRadius:7)
-        color(140,65,67).setFill()
-        bar.fill()
+        func glass(_ path:NSBezierPath, _ tint:NSColor) {
+            tint.withAlphaComponent(0.85).setFill()
+            path.fill()
+            guard side > 32 else { return }
+            ctx.saveGState()
+            path.addClip()
+            NSColor.white.withAlphaComponent(0.44).setStroke()
+            path.lineWidth = 12
+            path.stroke()
+            tint.withAlphaComponent(0.75).setStroke()
+            path.lineWidth = 3
+            path.stroke()
+            ctx.restoreGState()
+        }
+        let left = link(-115,54), right = link(115,-54)
+        let violet = color(88,62,238), blue = color(0,166,245)
+        // Reverse layer order at one crossing, preserving the transmitted colour.
+        glass(right,blue)
+        glass(left,violet)
+        ctx.saveGState()
+        ctx.rotate(by:CGFloat.pi/4)
+        ctx.clip(to:CGRect(x:-500,y:-500,width:500,height:1000))
+        ctx.rotate(by:-CGFloat.pi/4)
+        left.addClip()
+        right.addClip()
+        color(244,248,255).setFill()
+        right.fill()
+        glass(left,violet)
+        glass(right,blue)
+        ctx.restoreGState()
         NSGraphicsContext.restoreGraphicsState()
         let name = "icon_\(n)x\(n)" + (scale == 1 ? "" : "@2x") + ".png"
         try bitmap.representation(using:.png,properties:[:])!.write(to:folder.appendingPathComponent(name))

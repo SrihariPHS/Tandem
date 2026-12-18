@@ -55,3 +55,22 @@ func TestSavedPeers(t *testing.T) {
 		t.Fatal("route survived removal")
 	}
 }
+
+func TestMacListenerDiscovery(t *testing.T) {
+	for _, tc := range []struct {
+		list string
+		port int
+	}{
+		{"p1\ncMiniCastHost\nf3\nn*:47474\nf5\nn*:47475\n", 47474},
+		{"p1\ncMiniCastHost\nn*:47474\np2\ncMiniCastHost\nn*:47475", 0},
+		{"p1\ncOther\nn*:47474\nn*:47475", 0},
+		{"p1\ncTandem\nn127.0.0.1:48474\nn127.0.0.1:48475", 0},
+		{"p1\ncTandem\nn*:48474\nn*:48475", 0},
+		{"", 0},
+	} {
+		port, detail := macListeners(tc.list)
+		if port != tc.port || (port == 0) != (detail != "") {
+			t.Errorf("listeners %q: %d, %q", tc.list, port, detail)
+		}
+	}
+}

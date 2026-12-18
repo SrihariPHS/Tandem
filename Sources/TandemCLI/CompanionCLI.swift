@@ -10,7 +10,28 @@ enum CompanionCLI {
             throw CLIError.usage(usage)
         }
         let rest = Array(arguments.dropFirst())
+        if PocketDeckSSH.destination != nil {
+            guard !["serve", "pair", "addresses", "revoke-phone"].contains(subcommand),
+                  !rest.contains(where: { ["--token", "--port", "--host", "--bind-any"].contains(String($0.split(separator: "=").first ?? "")) }) else {
+                throw CLIError.usage("Unset TANDEM_POCKETDECK_SSH to configure a local relay.")
+            }
+            // Parse shortcuts locally so screenshot paths and action files stay on the Air.
+            if ["status", "wake", "ping", "benchmark", "wait-unlock", "call"].contains(subcommand) {
+                let output = try await PocketDeckSSH.run(arguments)
+                FileHandle.standardOutput.write(output.stdout)
+                if !output.stderr.isEmpty { writeStandardError(output.stderr) }
+                return output.status
+            }
+        }
         switch subcommand {
+        case "revoke-phone":
+            guard rest.isEmpty, var config = CompanionConfig.load() else {
+                throw CLIError.usage("Run tandemctl companion revoke-phone on the paired relay Mac.")
+            }
+            config.host = "127.0.0.1"
+            try await CompanionControlClient.revokePhone(config: config)
+            writeStandardOutput("Phone access revoked. Restart the relay for a new pairing code.")
+            return 0
         case "serve": return try await serve(rest)
         case "addresses": return try await addresses(rest)
         case "status": return try await status(rest)
@@ -32,6 +53,7 @@ enum CompanionCLI {
     tandemctl companion serve [--port 8765] [--token TOKEN] [--host HOST]
                                   [--advertise auto|lan|tailscale] [--json]
     tandemctl companion addresses [--json]
+    tandemctl companion revoke-phone
     tandemctl companion status [--host H] [--port P] [--token T]
     tandemctl companion pair --host H [--port P] [--token T]
     tandemctl companion call CMD [--args JSON] [--timeout SECS] [--json] [--host/--port/--token]
@@ -68,7 +90,11 @@ enum CompanionCLI {
         guard (1...65535).contains(port) else {
             throw CLIError.usage("--port must be 1..65535.")
         }
-        let token = options.string("token") ?? CompanionJSON.token()
+        let existingConfig = CompanionConfig.load()
+        if existingConfig == nil && FileManager.default.fileExists(atPath: CompanionConfig.fileURL.path) {
+            throw CLIError.failure("Cannot read existing pairing. Check companion.json before starting the relay.")
+        }
+        let token = options.string("token") ?? existingConfig?.token ?? CompanionJSON.token()
         let pairingCode = options.string("pairing-code")
             ?? String(format: "%06d", Int.random(in: 0...999_999))
         // Wake-on-push only when a Firebase service-account key is present;
@@ -90,7 +116,6 @@ enum CompanionCLI {
         // Migration: phones paired before scoping hold the master token;
         // the relay dual-accepts it for the phone role (see Companion.swift)
         // until the phone re-pairs and receives the scoped credential.
-        let existingConfig = CompanionConfig.load()
         let phoneToken = existingConfig?.phoneToken ?? CompanionJSON.token()
         // Legacy fallback (master token accepted for phone role) stays on
         // only until a phone pairs and receives the scoped credential.
@@ -98,6 +123,7 @@ enum CompanionCLI {
         let relay = CompanionRelay(
             port: UInt16(port), token: token, phoneToken: phoneToken,
             allowLegacyPhoneToken: legacyFallback,
+            persistRevocation: { try CompanionConfig.rotatePhoneToken(previous: $0, replacement: $1) },
             onPhoneTokenIssued: {
                 guard var current = CompanionConfig.load() else { return }
                 current.phoneScopedIssued = true
@@ -383,7 +409,6 @@ enum CompanionCLI {
             ],
             flagOptions: ["json"]
         )
-        let config = try resolveConfig(options)
         var command = "snapshot"
         var args: [String: Any] = [:]
         var clientTimeout = try options.double("timeout", default: 30)
@@ -493,24 +518,28 @@ enum CompanionCLI {
         }
 
         if name == "wait-unlock" {
-            return try await waitUnlock(config: config, options: options)
+            return try await waitUnlock(config: resolveConfig(options), options: options)
         }
         if name == "ping" {
-            return try await ping(config: config, options: options)
+            return try await ping(config: resolveConfig(options), options: options)
         }
 
         let argsJSON: String
-        if options.string("args") != nil {
+        if name != "act", options.string("args") != nil {
             argsJSON = options.string("args")!
         } else {
             let data = try JSONSerialization.data(withJSONObject: args, options: [.sortedKeys])
             argsJSON = String(decoding: data, as: UTF8.self)
         }
-        let response = try await CompanionControlClient.send(
-            CompanionCommand(cmd: command, argsJSON: argsJSON),
-            config: config,
-            timeout: clientTimeout
-        )
+        let response: CompanionResponse
+        if PocketDeckSSH.destination != nil {
+            response = try await PocketDeckSSH.command(command, payload: argsJSON, timeout: clientTimeout)
+        } else {
+            response = try await CompanionControlClient.send(
+                CompanionCommand(cmd: command, argsJSON: argsJSON),
+                config: resolveConfig(options), timeout: clientTimeout
+            )
+        }
         if name == "screenshot" {
             guard let base64 = response.imageBase64, let png = Data(base64Encoded: base64) else {
                 throw CLIError.failure(response.text)

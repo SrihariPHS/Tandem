@@ -35,6 +35,8 @@ type Server struct {
 	disc      *Discovery
 	host      *Host // nil when this machine does not share its screen here
 	hostMu    sync.Mutex
+	probe     func() (int, string)
+	checked   time.Time
 	hostPort  int // MiniCast port others use to view this machine (0: none)
 	hostError string
 	webPort   int
@@ -205,7 +207,16 @@ func (s *Server) devices(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, s.localDevices())
 		return
 	}
+	// Discover only while a client is actually listing devices.
+	cold := s.disc.query()
 	all := s.localDevices()
+	if cold {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(180 * time.Millisecond):
+		}
+	}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	hint := keyHint(s.cfg.Key)
@@ -299,6 +310,10 @@ func status(kind string, fields map[string]any) wsMsg {
 
 func (s *Server) view(w http.ResponseWriter, r *http.Request) {
 	target := r.URL.Query().Get("target")
+	if r.Header.Get("X-Tandem-Auth") != "" && target != "screen:"+s.cfg.ID && !(strings.HasPrefix(target, "phone:") && validSerial(strings.TrimPrefix(target, "phone:"))) {
+		http.Error(w, "Forwarded sessions must terminate here.", http.StatusForbidden)
+		return
+	}
 	stream, err := s.resolve(target)
 	c, aerr := websocket.Accept(w, r, nil)
 	if aerr != nil {
@@ -397,8 +412,14 @@ func (s *Server) resolve(target string) (Stream, error) {
 		if !ok {
 			return nil, errors.New("That computer went offline.")
 		}
+		if b.Host == 0 && b.Web > 0 && b.Web <= 65535 {
+			// Passive nodes may not have probed their screen yet. Let the peer
+			// resolve its own host on demand, without exposing a screen key.
+			addr := net.JoinHostPort(b.Addr, strconv.Itoa(b.Web))
+			return &proxyStream{url: "ws://" + addr + "/ws/view?target=" + url.QueryEscape(target), key: s.cfg.Key, addr: addr}, nil
+		}
 		if b.Host == 0 {
-			return nil, errors.New(b.Name + " is not sharing its screen. Open Tandem there to turn sharing on.")
+			return nil, errors.New("Screen sharing is unavailable.")
 		}
 		return &hostStream{addr: net.JoinHostPort(b.Addr, strconv.Itoa(b.Host)), key: s.cfg.Key, node: b.OS != "mac",
 			prove: net.JoinHostPort(b.Addr, strconv.Itoa(b.Web))}, nil
@@ -645,6 +666,16 @@ func (p *proxyStream) Input(t byte, payload []byte) {
 }
 
 func (s *Server) hosting() (int, string) {
+	s.hostMu.Lock()
+	defer s.hostMu.Unlock()
+	if s.probe != nil && time.Since(s.checked) >= 4*time.Second {
+		s.hostPort, s.hostError = s.probe()
+		s.checked = time.Now()
+	}
+	return s.hostPort, s.hostError
+}
+
+func (s *Server) cachedHosting() (int, string) {
 	s.hostMu.Lock()
 	defer s.hostMu.Unlock()
 	return s.hostPort, s.hostError

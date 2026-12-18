@@ -224,6 +224,15 @@ public struct CompanionConfig: Codable, Equatable, Sendable {
         return try? JSONDecoder().decode(CompanionConfig.self, from: data)
     }
 
+    public static func rotatePhoneToken(previous: String, replacement: String) throws {
+        guard var config = load(), config.phoneToken == previous, config.token != previous else {
+            throw MotoMirrorError.invalidInput("Relay configuration changed. Restart before revoking.")
+        }
+        config.phoneToken = replacement
+        config.phoneScopedIssued = true
+        try config.save()
+    }
+
     public func save() throws {
         let url = CompanionConfig.fileURL
         let directory = url.deletingLastPathComponent()
@@ -292,7 +301,8 @@ public final class CompanionRelay {
 
     private let port: UInt16
     private let token: String
-    private let phoneToken: String
+    private var phoneToken: String
+    private let persistRevocation: (@Sendable (String, String) throws -> Void)?
     private var pairingCode: String?
     private var pairingExpiresAt: Date?
     private var pairingAttemptsTotal = 0
@@ -337,6 +347,7 @@ public final class CompanionRelay {
         token: String,
         phoneToken: String? = nil,
         allowLegacyPhoneToken: Bool = false,
+        persistRevocation: (@Sendable (String, String) throws -> Void)? = nil,
         onPhoneTokenIssued: PhoneTokenIssuedHandler? = nil,
         restrictBindToPrivateInterfaces: Bool = true,
         pairingCode: String? = nil,
@@ -351,6 +362,7 @@ public final class CompanionRelay {
         self.port = port
         self.token = token
         self.phoneToken = phoneToken ?? token
+        self.persistRevocation = persistRevocation
         self.legacyFallbackEnabled = allowLegacyPhoneToken
         self.onPhoneTokenIssued = onPhoneTokenIssued
         self.restrictBind = restrictBindToPrivateInterfaces
@@ -523,6 +535,7 @@ public final class CompanionRelay {
         }
 
         if peer.role == "phone" {
+            guard phone === peer else { return }
             peer.lastSeen = Date()
         }
 
@@ -556,6 +569,37 @@ public final class CompanionRelay {
             }
         case "control":
             switch type {
+            case "revokePhone":
+                guard let persistRevocation, phoneToken != token, !legacyFallbackEnabled else {
+                    send(["type": "revoked", "ok": false, "error": "A scoped Tandem pairing is required."], to: peer)
+                    return
+                }
+                let replacement = CompanionJSON.token()
+                do {
+                    try persistRevocation(phoneToken, replacement)
+                } catch {
+                    send(["type": "revoked", "ok": false, "error": error.localizedDescription], to: peer)
+                    return
+                }
+                phoneToken = replacement
+                pairingCode = nil
+                pushToken = nil
+                wakeRequestedAt = nil
+                if let queued = queuedUnlock {
+                    queuedUnlock = nil
+                    pending.removeValue(forKey: queued.id)
+                    send(["type": "result", "id": queued.id, "ok": false, "error": "Pairing revoked."], to: queued.control)
+                }
+                if let phone { close(phone) }
+                log("Pairing code invalidated by revocation")
+                do {
+                    if FileManager.default.fileExists(atPath: pushTokenURL.path) {
+                        try FileManager.default.removeItem(at: pushTokenURL)
+                    }
+                    send(["type": "revoked", "ok": true], to: peer)
+                } catch {
+                    send(["type": "revoked", "ok": false, "error": "Pairing revoked but the saved wake registration could not be cleared."], to: peer)
+                }
             case "command":
                 guard let phone else {
                     // Offline unlock: wake the phone by push and queue the
@@ -672,8 +716,9 @@ public final class CompanionRelay {
         peer.serverNonce = nil
         peer.clientNonce = nil
         if role == "phone" {
-            if phone != nil { onScreen?(.ended) }
-            phone?.connection.cancel()
+            // Resolve old requests before installing the replacement. A cancelled
+            // socket can still have queued receive callbacks.
+            if let previous = phone { close(previous) }
             phone = peer
             peer.device = device
             let model = (device?["model"] as? String) ?? "Android"
@@ -1004,6 +1049,7 @@ public final class CompanionRelay {
                 )
             }
         }
+        if queuedUnlock?.control === peer { queuedUnlock = nil }
         // Drop this control peer's outstanding commands so they cannot
         // linger (or be answered to a dead socket) forever.
         let mine = pending.filter { $0.value.control === peer }
@@ -1299,6 +1345,22 @@ public final class CompanionControlClient {
             throw MotoMirrorError.timeout(executable: "relay status")
         }
         return reply
+    }
+
+    public static func revokePhone(config: CompanionConfig) async throws {
+        let connection = LineConnection(host: config.host, port: UInt16(config.port))
+        try await connection.connect()
+        defer { connection.close() }
+        try await authenticate(connection, config: config)
+        try connection.send(["type": "revokePhone"])
+        guard let line = await connection.nextLine(timeout: 5),
+              let reply = try? CompanionJSON.object(from: Data(line.utf8)),
+              reply["type"] as? String == "revoked" else {
+            throw MotoMirrorError.timeout(executable: "relay revocation")
+        }
+        guard reply["ok"] as? Bool == true else {
+            throw MotoMirrorError.invalidInput(reply["error"] as? String ?? "Revocation failed.")
+        }
     }
 
     /// Asks the relay to wake the phone by push. Returns the relay's

@@ -2,6 +2,7 @@
     <color name="action">#5646CE</color>
     <color name="on_action">#FFFFFF</color>
     <color name="panel">#FFFFFF</color>
-    <color name="workspace">#F4F4F7</color>
+    <color name="workspace">#F3F1FC</color>
     <bool name="light_status">true</bool>
+    <color name="soft">#E9E4FF</color>
 </resources>

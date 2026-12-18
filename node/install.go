@@ -17,6 +17,7 @@ import (
 // household key and starts on sign-in.
 var downloadNames = map[string]bool{
 	"tandem-node-linux-arm64": true, "tandem-node-linux-amd64": true,
+	"tandem-node-windows-arm64.exe": true, "tandem-node-darwin-amd64": true,
 	"tandem-node-windows-amd64.exe": true, "tandem-node-darwin-arm64": true,
 }
 
@@ -101,7 +102,6 @@ ORIGIN='%s'
 KEY='%s'
 case "$(uname -s)" in Linux) os=linux ;; Darwin) os=darwin ;; *) echo "Unsupported system"; exit 1 ;; esac
 case "$(uname -m)" in aarch64|arm64) arch=arm64 ;; x86_64|amd64) arch=amd64 ;; *) echo "Unsupported CPU $(uname -m)"; exit 1 ;; esac
-[ "$os" = darwin ] && arch=arm64
 mkdir -p "$HOME/.local/bin"
 echo "Downloading tandem-node for $os/$arch…"
 curl -fsSL -H "X-Tandem-Key: $KEY" -o "$HOME/.local/bin/tandem-node.new" "$ORIGIN/download/tandem-node-$os-$arch"
@@ -135,9 +135,10 @@ $key = '%s'
 $dir = Join-Path $env:LOCALAPPDATA 'Tandem'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $exe = Join-Path $dir 'tandem-node.exe'
+$arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $env:PROCESSOR_ARCHITEW6432 -eq 'ARM64') { 'arm64' } else { 'amd64' }
 Write-Host 'Downloading tandem-node for Windows...'
 Get-Process tandem-node -ErrorAction SilentlyContinue | Stop-Process -Force
-Invoke-WebRequest -UseBasicParsing -Headers @{'X-Tandem-Key'=$key} -Uri "$origin/download/tandem-node-windows-amd64.exe" -OutFile $exe
+Invoke-WebRequest -UseBasicParsing -Headers @{'X-Tandem-Key'=$key} -Uri "$origin/download/tandem-node-windows-$arch.exe" -OutFile $exe
 & $exe join $key | Out-Null
 & $exe install
 if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {

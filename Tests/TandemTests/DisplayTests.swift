@@ -5,6 +5,16 @@ import MotoMirrorCore
 @testable import Tandem
 
 final class DisplayTests: XCTestCase {
+    func testNavigationBranches() {
+        let peer = ScreenPeer(nodeID:"fixture",name:"Studio Mac",addr:"100.64.0.1")
+        for page in [Destination.linked(peer), .viewer, .phone, .wireless, .access] {
+            XCTAssertEqual(page.root, .home)
+        }
+        XCTAssertEqual(Destination.session.root, .share)
+        XCTAssertEqual(Destination.standby.root, .share)
+        XCTAssertEqual(Destination.settings.root, .settings)
+    }
+
     @MainActor func testWorkspaceLayouts() throws {
         for dark in [true,false] {
             try render(dark:dark)
@@ -22,9 +32,14 @@ final class DisplayTests: XCTestCase {
         let win = NSWindow(contentRect:NSRect(origin:.zero,size:size),styleMask:[.borderless],backing:.buffered,defer:false)
         win.appearance = NSAppearance(named:dark ? .darkAqua : .aqua)
         win.contentView = view
-        for name in ["empty","phone","wireless","viewer","share","access"] {
+        for name in ["empty","linked","settings","standby","session","phone","wireless","viewer","share","access"] {
             switch name {
+            case "linked": model.page = .linked(ScreenPeer(nodeID:"fixture",name:"Studio Mac",addr:"100.64.0.1"))
+            case "settings": model.page = .settings
+            case "standby": model.page = .standby
+            case "session": model.page = .session
             case "phone":
+                model.page = .phone
                 model.devices = [.init(serial:"test",state:.device,model:"Moto G85",transport:.usb)]
                 model.details = .init(serial:"test",androidVersion:"15",battery:.init(level:76),storage:.init(totalBytes:128000000000,availableBytes:75000000000),screen:.init(width:1080,height:2400))
             case "wireless": model.page = .wireless

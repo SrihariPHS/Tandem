@@ -61,6 +61,7 @@ public struct ProcessRunner: Sendable {
 
     public func runData(
         _ executable: URL,
+        input: Data? = nil,
         arguments: [String] = [],
         timeout: TimeInterval = 30,
         environment: [String: String]? = nil
@@ -70,6 +71,7 @@ public struct ProcessRunner: Sendable {
                 do {
                     let output = try Self.runSync(
                         executable,
+                        input: input,
                         arguments: arguments,
                         timeout: timeout,
                         environment: environment
@@ -84,6 +86,7 @@ public struct ProcessRunner: Sendable {
 
     private static func runSync(
         _ executable: URL,
+        input: Data?,
         arguments: [String],
         timeout: TimeInterval,
         environment: [String: String]?
@@ -99,7 +102,9 @@ public struct ProcessRunner: Sendable {
         let stderrPipe = Pipe()
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
-        process.standardInput = FileHandle.nullDevice
+        let stdinPipe = input.map { _ in Pipe() }
+        if let stdinPipe { process.standardInput = stdinPipe }
+        else { process.standardInput = FileHandle.nullDevice }
 
         let stdoutCapture = DataCapture()
         let stderrCapture = DataCapture()
@@ -145,6 +150,10 @@ public struct ProcessRunner: Sendable {
 
         startReaders()
         DispatchQueue.global().asyncAfter(deadline: .now() + deadline, execute: terminator)
+        if let input, let writer = stdinPipe?.fileHandleForWriting {
+            try? writer.write(contentsOf: input)
+            try? writer.close()
+        }
         process.waitUntilExit()
         readers.wait()
         terminator.cancel()

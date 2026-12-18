@@ -221,7 +221,9 @@ actor AgentToolbox {
                     serial: serial, limit: argumentInt("limit", arguments) ?? 50
                 )))
             case "companion_status":
-                let reply = try await CompanionControlClient.status(config: companionConfig())
+                let reply = try await PocketDeckSSH.destination != nil
+                    ? PocketDeckSSH.json(["status"])
+                    : CompanionControlClient.status(config: companionConfig())
                 let data = try JSONSerialization.data(
                     withJSONObject: reply, options: [.prettyPrinted, .sortedKeys]
                 )
@@ -294,8 +296,9 @@ actor AgentToolbox {
                 let actFailed = ((actResponse.raw["result"] as? [String: Any])?["failed"] as? Bool) ?? false
                 return .init(text: actResponse.text, isError: !actResponse.ok || actFailed)
             case "companion_wake":
-                let config = try companionConfig()
-                let reply = try await CompanionControlClient.wake(config: config)
+                let reply = try await PocketDeckSSH.destination != nil
+                    ? PocketDeckSSH.json(["wake"])
+                    : CompanionControlClient.wake(config: companionConfig())
                 let ok = reply["ok"] as? Bool == true
                 let text = ok
                     ? "wake push sent"
@@ -408,9 +411,14 @@ actor AgentToolbox {
     private func companion(
         _ command: String, _ arguments: [String: Any], timeout: TimeInterval = 30
     ) async throws -> CompanionResponse {
-        let config = try companionConfig()
         let data = try JSONSerialization.data(withJSONObject: arguments, options: [.sortedKeys])
         let payload = String(decoding: data, as: UTF8.self)
+        if PocketDeckSSH.destination != nil {
+            let reply = try await PocketDeckSSH.command(command, payload: payload, timeout: timeout)
+            guard reply.ok else { throw MotoMirrorError.invalidInput(reply.text) }
+            return reply
+        }
+        let config = try companionConfig()
         func sendOnce() async throws -> CompanionResponse {
             if companionSession == nil {
                 companionSession = try await CompanionControlClient.Session.connect(config: config)
@@ -421,18 +429,12 @@ actor AgentToolbox {
         }
         do {
             return try await sendOnce()
-        } catch let error as MotoMirrorError {
-            if case .timeout = error {
-                // Never auto-retry (command may still run on the phone),
-                // but drop the session so the NEXT call reconnects cleanly
-                // instead of failing forever on a dead connection.
-                companionSession?.close()
-                companionSession = nil
-                throw error
-            }
+        } catch {
+            // A lost response cannot tell us whether the phone executed input.
+            // Reconnect on the next request, never replay the current one.
             companionSession?.close()
             companionSession = nil
-            return try await sendOnce()
+            throw error
         }
     }
 

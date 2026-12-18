@@ -204,6 +204,11 @@ class RelayClient(
                     serveConnectedOnce = false
                 }
                 lastFailure = "${error.message ?: error.javaClass.simpleName}"
+                // Wi-Fi addresses can change. Discovery only supplies a candidate.
+                // The saved phone credential still has to authenticate the Mac.
+                if (running && backoff >= 2_000L) {
+                    discovered = RelayDiscovery.discover(context, 1800)
+                }
             } finally {
                 try {
                     attempt?.socket?.close()
@@ -211,6 +216,7 @@ class RelayClient(
                 }
                 if (generation == GENERATION.get()) screenSink = null
                 socket = null
+                connectedAtMs = 0
             }
             if (running && lastFailure != null) {
                 // Exponential backoff with jitter, so a fleet of retries does
@@ -219,7 +225,7 @@ class RelayClient(
                 val seconds = (waitMs / 1000).toInt()
                 publish(State.RETRYING, lastFailure, seconds)
                 pause(waitMs, State.RETRYING, lastFailure)
-                backoff = (backoff * 2).coerceAtMost(120_000)
+                backoff = (backoff * 2).coerceAtMost(20_000)
             }
         }
         if (generation == GENERATION.get()) latestStatus = Status(State.STOPPED)
@@ -254,7 +260,7 @@ class RelayClient(
         if (found != null && list.none { it.host == found.first && it.port == found.second }) {
             list.add(candidate(found.first, found.second))
         }
-        return list.sortedBy { it.rank }
+        return list.distinct().sortedBy { it.rank }
     }
 
     /** Races every candidate; the first authenticated connection wins. */
@@ -278,11 +284,15 @@ class RelayClient(
             if (left <= 0) break
             val outcome = outcomes.poll(left, TimeUnit.MILLISECONDS) ?: break
             if (outcome is Attempt) {
-                raceDone.set(true)
                 synchronized(attemptSockets) {
+                    if (!running) {
+                        outcome.socket.close()
+                        throw IOException("relay stopped")
+                    }
+                    socket = outcome.socket
                     attemptSockets.filter { it !== outcome.socket }
                         .forEach { try { it.close() } catch (_: Exception) {} }
-                    attemptSockets.remove(outcome.socket)
+                    attemptSockets.clear()
                 }
                 return outcome
             }
@@ -290,9 +300,8 @@ class RelayClient(
             if (firstFailure.isEmpty()) firstFailure = outcome.toString()
             if (failures >= candidates.size) break
         }
-        synchronized(attemptSockets) {
-            attemptSockets.forEach { try { it.close() } catch (_: Exception) {} }
-        }
+        raceDone.set(true)
+        closeAllSockets()
         throw IOException(firstFailure.ifEmpty { "all relay addresses failed" })
     }
 
@@ -306,8 +315,13 @@ class RelayClient(
             host = candidate.host, port = candidate.port)
         val started = System.currentTimeMillis()
         val connection = Socket()
-        attemptSockets.add(connection)
-        socket = connection
+        synchronized(attemptSockets) {
+            if (!running || raceDone.get()) {
+                connection.close()
+                throw IOException("relay attempt cancelled")
+            }
+            attemptSockets.add(connection)
+        }
         connection.tcpNoDelay = true
         connection.connect(InetSocketAddress(candidate.host, candidate.port), 3_000)
         connection.soTimeout = 4_000
@@ -331,7 +345,9 @@ class RelayClient(
         if (!proofOk) {
             throw IOException("relay authentication failed: bad server proof")
         }
-        if (raceDone.get()) throw IOException("race already won")
+        // Claim the race after verifying the server, before sending phone auth.
+        // Two valid routes to one relay must never replace each other's session.
+        if (!running || !raceDone.compareAndSet(false, true)) throw IOException("race already won")
         sendPlain(
             writer,
             JSONObject().put("type", "auth").put(
@@ -343,7 +359,7 @@ class RelayClient(
         if (welcome.optString("type") != "welcome") {
             throw IOException(welcome.optString("error", "relay rejected this phone"))
         }
-        if (raceDone.get()) throw IOException("race already won")
+        if (!running) throw IOException("relay stopped")
         val sessionKey = sessionKey(token, serverNonce, clientNonce)
         return Attempt(
             candidate, connection, reader, writer,
@@ -354,8 +370,7 @@ class RelayClient(
     private fun serve(connection: Attempt) {
         sessionKey = connection.sessionKey
         socket = connection.socket
-        // Long read timeout: idle chatter is a ping at most every 45 s, and
-        // only while a session window is open (standby service is stopped).
+        // Probe the connection after 45 seconds without traffic.
         connection.socket.soTimeout = 45_000
         liveTransport = connection.candidate.transport
         liveHost = connection.candidate.host
@@ -423,7 +438,10 @@ class RelayClient(
                     // Never let a dying socket kill the process: an uncaught
                     // throw here is a FATAL EXCEPTION on Android.
                     try {
-                        if (running) send(writer, dispatcher.handle(message))
+                        if (running && socket === connection.socket && !connection.socket.isClosed) {
+                            val response = dispatcher.handle(message)
+                            if (socket === connection.socket && running) send(writer, response)
+                        }
                     } catch (_: Throwable) {
                     }
                 }
