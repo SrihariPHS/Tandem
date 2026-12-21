@@ -42,8 +42,20 @@ import PhoneStream
     private var node: Process?
     func applicationDidFinishLaunching(_ notification: Notification) {
         if !model.previewLayout && UserDefaults.standard.bool(forKey: "relayOn") { model.relay.start() }
-        if !managed && !UserDefaults.standard.bool(forKey:"computerAccessOff") { startNode() }
+        restoreComputerAccess()
         if !model.previewLayout { model.trust.resume(model.host) }
+    }
+    // The plist can outlive its launchd registration. Respect explicit disables
+    // by using bootstrap alone, leaving enable to the user's toggle.
+    private func restoreComputerAccess() {
+        guard !model.previewLayout, !UserDefaults.standard.bool(forKey:"computerAccessOff") else { return }
+        guard managed else { startNode(); return }
+        if !launchctl("print", service) {
+            let plist = NSHomeDirectory() + "/Library/LaunchAgents/com.srihari.tandem-node.plist"
+            if !launchctl("bootstrap", "gui/\(getuid())", plist) {
+                NSLog("Tandem could not restore the Computer Access service")
+            }
+        }
     }
     private func startNode() {
         guard node?.isRunning != true, !model.previewLayout, let url = Bundle.main.url(forAuxiliaryExecutable: "tandem-node") else { return }
@@ -58,6 +70,7 @@ import PhoneStream
         !model.relay.running && !model.trust.automatic && !model.host.running
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows visible: Bool) -> Bool {
+        restoreComputerAccess()
         if !visible { sender.windows.first(where: { $0.canBecomeMain })?.makeKeyAndOrderFront(nil) }
         return true
     }
