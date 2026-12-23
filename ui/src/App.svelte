@@ -3,7 +3,12 @@
   import Home from "./Home.svelte";
   import Pair from "./Pair.svelte";
   import Viewer from "./Viewer.svelte";
+  import { bars } from "./lib/native";
   import { paired } from "./lib/paired.svelte";
+
+  bars(false);
+  // A phone that turns dark in the evening changes its icons too.
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => screen.at !== "view" && bars(false));
 
   // Secrets arrive after "#", which browsers never send, and leave the address bar at once.
   const hash = new URLSearchParams(location.hash.slice(1));

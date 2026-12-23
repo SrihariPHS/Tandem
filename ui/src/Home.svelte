@@ -142,7 +142,7 @@
 <style>
   main { display: grid; gap: 1.6rem; justify-items: stretch; }
   .back { align-self: start; }
-  .first { min-height: 100dvh; display: flex; flex-direction: column; align-items: stretch; gap: 1.4rem; padding-top: calc(env(safe-area-inset-top, 0px) + 1rem); }
+  .first { min-height: 100dvh; display: flex; flex-direction: column; align-items: stretch; gap: 1.4rem; padding-top: calc(var(--safe-top) + 1rem); }
   .scene { width: 100%; max-height: 34dvh; background: #ffd447; border-radius: 26px; padding: 0.6rem; }
   .held { animation: arrive 900ms var(--ease) both; }
   @keyframes arrive { from { transform: translate(46px, 30px); } }

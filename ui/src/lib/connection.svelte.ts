@@ -8,6 +8,8 @@ export interface Quality { maxEdge: number; fps: number; kbps: number }
 const PING_EVERY = 10_000;
 /** A busy mobile link can take seconds to answer; a dead one never does. */
 const PATIENCE = 5000;
+/** What a slow device is asked to cope with instead, step by step. */
+const EASIER = [{ maxEdge: Infinity, fps: 60 }, { maxEdge: 1920, fps: 30 }, { maxEdge: 1280, fps: 30 }, { maxEdge: 1280, fps: 15 }, { maxEdge: 960, fps: 10 }] as const;
 const reasons: Record<string, string> = {
   stopped: "The computer ended this session.",
   revoked: "This device is no longer allowed on that computer.",
@@ -41,6 +43,9 @@ export class Connection {
   #heard = 0;
   #watching = false;
   #quality: Quality = { maxEdge: 1920, fps: 60, kbps: 20_000 };
+  /** How far to ease off for a device that cannot decode everything it is sent. Remembered, so it only struggles once. */
+  #strain = Math.min(Number(localStorage.getItem("tandem.strain")) || 0, EASIER.length - 1);
+  #pace: ReturnType<typeof setInterval> | undefined;
   #terminals = new Map<number, (data: Uint8Array) => void>();
   #exits = new Map<number, () => void>();
   #opening: ((id: number) => void)[] = [];
@@ -135,7 +140,39 @@ export class Connection {
   setQuality(q: Quality) {
     if (JSON.stringify(q) === JSON.stringify(this.#quality)) return;
     this.#quality = q;
-    this.#say({ t: "quality", ...q });
+    this.#say({ t: "quality", ...this.#bearable() });
+  }
+
+  /** Someone chose a picture setting themselves: give the device another chance. */
+  forgetStrain() {
+    this.#strain = 0;
+    localStorage.removeItem("tandem.strain");
+  }
+
+  #bearable(): Quality {
+    const q = this.#quality, easier = EASIER[this.#strain]!;
+    return { ...q, maxEdge: Math.min(q.maxEdge, easier.maxEdge), fps: Math.min(q.fps, easier.fps) };
+  }
+
+  /** An old phone can fall so far behind that it shows nothing. Notice, and ask for less. */
+  #keepPace(pc: RTCPeerConnection) {
+    let dropped = 0, decoded = 0, behind = 0;
+    clearInterval(this.#pace);
+    this.#pace = setInterval(async () => {
+      const report = [...(await pc.getStats()).values()].find((r) => r.type === "inbound-rtp" && r.kind === "video");
+      if (this.#pc !== pc || !report) return;
+      const lost = report.framesDropped - dropped, shown = report.framesDecoded - decoded;
+      dropped = report.framesDropped;
+      decoded = report.framesDecoded;
+      // A still screen sends almost nothing, which says nothing about speed.
+      behind = lost >= 5 && lost > shown * 0.4 ? behind + 1 : 0;
+      const stuck = !decoded && lost >= 5;
+      if ((behind < 2 && !stuck) || this.#strain === EASIER.length - 1) return;
+      behind = 0;
+      this.#strain = Math.min(this.#strain + (stuck ? 2 : 1), EASIER.length - 1);
+      localStorage.setItem("tandem.strain", String(this.#strain));
+      this.#say({ t: "quality", ...this.#bearable() });
+    }, 1000);
   }
 
   async #startView() {
@@ -153,17 +190,21 @@ export class Connection {
     pc.onconnectionstatechange = () => {
       if (this.#pc !== pc) return clearTimeout(grace);
       clearTimeout(grace);
-      if (pc.connectionState === "connected") this.#say({ t: "quality", ...this.#quality });
+      if (pc.connectionState === "connected") {
+        this.#say({ t: "quality", ...this.#bearable() });
+        this.#keepPace(pc);
+      }
       if (pc.connectionState === "disconnected") grace = setTimeout(() => this.#pc === pc && this.wake(true), 1500);
       if (pc.connectionState === "failed") this.wake(true);
     };
     await pc.setLocalDescription();
-    if (this.#pc === pc) this.#say({ t: "view", sdp: pc.localDescription!.sdp, display: this.display, maxEdge: this.#quality.maxEdge, fps: this.#quality.fps });
+    if (this.#pc === pc) this.#say({ t: "view", sdp: pc.localDescription!.sdp, display: this.display, maxEdge: this.#bearable().maxEdge, fps: this.#bearable().fps });
   }
 
   #dropView() {
     const pc = this.#pc;
     this.#pc = this.#keys = this.#moves = undefined;
+    clearInterval(this.#pace);
     pc?.close();
   }
 

@@ -7,7 +7,7 @@
   import { Gestures, layout, type Mode } from "./lib/gestures";
   import { keyboard } from "./lib/keyboard.svelte";
   import { eventsFor, press, terminalBytes, textChange } from "./lib/keys";
-  import { copyText, keepAwake, tap } from "./lib/native";
+  import { bars, copyText, keepAwake, tap } from "./lib/native";
   import { paired } from "./lib/paired.svelte";
 
   let { id, onswitch, onhome }: { id: string; onswitch: (id: string) => void; onhome: () => void } = $props();
@@ -88,6 +88,10 @@
   $effect(() => {
     untrack(() => connection.watch(quality()));
     return () => connection.unwatch();
+  });
+  $effect(() => {
+    bars(true);
+    return () => bars(false);
   });
   $effect(() => {
     keepAwake(connection.status === "ready");
@@ -253,7 +257,7 @@
   <div class="stage" bind:this={stage} role="application" aria-label="Screen of {name}" oncontextmenu={(e) => e.preventDefault()}
     onpointerdown={pointerdown} onpointermove={pointermove} onpointerup={pointerup} onpointercancel={() => gestures.cancel()}>
     <!-- svelte-ignore a11y_media_has_caption -->
-    <video bind:this={video} muted playsinline autoplay disablepictureinpicture onresize={sized} class={{ stale }}
+    <video bind:this={video} muted playsinline autoplay disablepictureinpicture onresize={sized} class={{ waiting: !showing }}
       style:left="{place.left}px" style:top="{place.top}px" style:width="{place.width}px" style:height="{place.height}px"></video>
     <canvas bind:this={still} hidden={!stale} style:left="{place.left}px" style:top="{place.top}px" style:width="{place.width}px" style:height="{place.height}px"></canvas>
   </div>
@@ -344,9 +348,9 @@
     </fieldset>
     <fieldset>
       <legend>Picture</legend>
-      <label><input type="radio" bind:group={picture} value="auto" /><span><b>Automatic</b><small>Adjusts to your connection.</small></span></label>
-      <label><input type="radio" bind:group={picture} value="sharp" /><span><b>Sharpest</b><small>For small text on good Wi‑Fi.</small></span></label>
-      <label><input type="radio" bind:group={picture} value="saver" /><span><b>Save data and battery</b><small>Smaller and less smooth.</small></span></label>
+      <label><input type="radio" bind:group={picture} onchange={() => connection.forgetStrain()} value="auto" /><span><b>Automatic</b><small>Adjusts to your connection.</small></span></label>
+      <label><input type="radio" bind:group={picture} onchange={() => connection.forgetStrain()} value="sharp" /><span><b>Sharpest</b><small>For small text on good Wi‑Fi.</small></span></label>
+      <label><input type="radio" bind:group={picture} onchange={() => connection.forgetStrain()} value="saver" /><span><b>Save data and battery</b><small>Smaller and less smooth.</small></span></label>
     </fieldset>
     <div class="rows">
       {#if may?.clipboard}<button class="row" onclick={() => (panel = "clipboard")}><span>Copy and paste between devices</span><Icon name="next" size={20} /></button>{/if}
@@ -368,17 +372,19 @@
   .viewer { position: fixed; inset: 0; height: 100dvh; display: flex; flex-direction: column; background: #000; color: #f2f3f4; color-scheme: dark; }
   .viewer.keyboardUp { bottom: auto; top: var(--shift); height: var(--visible); }
   .keyboardUp nav { display: none; }
-  .keyboardUp .terminal { height: calc(100% - 60px - env(safe-area-inset-top, 0px)); }
-  .stage { flex: 1; position: relative; overflow: hidden; touch-action: none; cursor: default; min-height: 0; margin-top: env(safe-area-inset-top, 0px); }
+  .keyboardUp .terminal { height: calc(100% - 60px - var(--safe-top)); }
+  .stage { flex: 1; position: relative; overflow: hidden; touch-action: none; cursor: default; min-height: 0; margin-top: var(--safe-top); }
   video, canvas { position: absolute; max-width: none; pointer-events: none; object-fit: fill; }
+  /* Some browsers draw a play button of their own before the first frame. */
+  video.waiting { opacity: 0; }
   canvas { opacity: 0.45; }
   .cover, .wait { position: absolute; inset: 0 0 72px; display: grid; place-content: center; justify-items: center; gap: 1rem; padding: 1.5rem; text-align: center; }
   .cover { background: rgb(16 18 20 / 0.94); }
   .cover p { max-width: 26rem; color: #a2a9b0; }
   .cover .dim { background: #25292d; color: #f2f3f4; }
   .wait { pointer-events: none; font-weight: 600; text-shadow: 0 1px 6px #000; }
-  nav { display: flex; justify-content: space-around; padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px)); background: #15181b; }
-  nav button { display: grid; justify-items: center; align-content: center; gap: 1px; min-width: 60px; min-height: 52px; border-radius: 13px; font-size: 0.72rem; color: #c4c9ce; }
+  nav { display: flex; justify-content: space-around; padding: 6px 8px calc(6px + var(--safe-bottom)); background: #15181b; }
+  nav button { padding: 0 6px; display: grid; justify-items: center; align-content: center; gap: 1px; min-width: 60px; min-height: 52px; border-radius: 13px; font-size: 0.72rem; color: #c4c9ce; }
   nav button:active { background: #25292d; }
   nav button.on { color: #fff; background: #2c3135; }
   nav button:disabled { opacity: 0.35; }
@@ -388,9 +394,9 @@
   .keys button { min-width: 46px; height: 44px; padding: 0 12px; border-radius: 10px; background: #2c3135; font-size: 0.95rem; flex: none; }
   .keys button.on { background: #f2f3f4; color: #15181b; }
   .typer { position: absolute; bottom: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; resize: none; }
-  .toast { position: absolute; left: 50%; translate: -50% 0; bottom: calc(84px + env(safe-area-inset-bottom, 0px)); width: max-content; max-width: calc(100% - 2rem); padding: 0.7rem 1.1rem; border-radius: 14px; background: #f2f3f4; color: #15181b; z-index: 3; }
-  progress { position: absolute; top: env(safe-area-inset-top, 0px); width: 100%; height: 4px; accent-color: #f2f3f4; }
-  .terminal { position: absolute; inset: env(safe-area-inset-top, 0px) 0 auto; height: calc(100% - 128px - env(safe-area-inset-bottom, 0px) - env(safe-area-inset-top, 0px)); display: grid; grid-template-rows: auto minmax(0, 1fr); background: #101214; z-index: 2; }
+  .toast { position: absolute; left: 50%; translate: -50% 0; bottom: calc(84px + var(--safe-bottom)); width: max-content; max-width: calc(100% - 2rem); padding: 0.7rem 1.1rem; border-radius: 14px; background: #f2f3f4; color: #15181b; z-index: 3; }
+  progress { position: absolute; top: var(--safe-top); width: 100%; height: 4px; accent-color: #f2f3f4; }
+  .terminal { position: absolute; inset: var(--safe-top) 0 auto; height: calc(100% - 128px - var(--safe-bottom) - var(--safe-top)); display: grid; grid-template-rows: auto minmax(0, 1fr); background: #101214; z-index: 2; }
   .terminal header { display: flex; align-items: center; gap: 4px; padding: 4px 6px; background: #1a1d20; }
   .terminal header button { min-height: 44px; min-width: 44px; padding: 0 10px; border-radius: 10px; display: inline-grid; place-items: center; font-size: 0.9rem; }
   .tabs { display: flex; flex: 1; overflow-x: auto; scrollbar-width: none; }

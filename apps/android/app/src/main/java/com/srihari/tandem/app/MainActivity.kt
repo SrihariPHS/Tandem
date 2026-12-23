@@ -5,13 +5,16 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
-import android.graphics.Color
+import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.HapticFeedbackConstants
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
@@ -49,7 +52,10 @@ class MainActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
+        @Suppress("DEPRECATION") // Its replacement needs a library this app does without.
+        if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false) else @Suppress("DEPRECATION") {
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        }
         show(state)
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(network)
         if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(0) { back() }
@@ -58,7 +64,7 @@ class MainActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled") // Only our own bundled page is ever loaded.
     private fun show(state: Bundle?) {
         web = WebView(this)
-        web.setBackgroundColor(Color.rgb(16, 18, 20))
+        web.setBackgroundColor(getColor(R.color.ground))
         web.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -102,8 +108,26 @@ class MainActivity : Activity() {
                 if (main) message.data?.let { handle(JSONObject(it), reply) }
             }
         }
+        web.setOnApplyWindowInsetsListener { _, insets -> covered = insets; tellInsets(); WindowInsets.CONSUMED.takeIf { Build.VERSION.SDK_INT >= 30 } ?: insets.consumeSystemWindowInsets() }
         setContentView(web)
         if (state == null || web.restoreState(state) == null) web.loadUrl("https://$HOST/index.html")
+    }
+
+    private var covered: WindowInsets? = null
+
+    /** The page draws behind the system bars and keyboard, so it has to know how much they cover. */
+    @Suppress("DEPRECATION") // Until Android 11 there was no other way to ask.
+    private fun tellInsets() {
+        val insets = covered ?: return
+        val (top, bottom, keyboard) = if (Build.VERSION.SDK_INT >= 30) {
+            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            Triple(bars.top, bars.bottom, insets.getInsets(WindowInsets.Type.ime()).bottom)
+        } else {
+            val open = insets.systemWindowInsetBottom > insets.stableInsetBottom
+            Triple(insets.systemWindowInsetTop, insets.stableInsetBottom, if (open) insets.systemWindowInsetBottom else 0)
+        }
+        val css = { px: Int -> px / resources.displayMetrics.density }
+        web.evaluateJavascript("dispatchEvent(new CustomEvent('tandem-insets',{detail:{top:${css(top)},bottom:${css(bottom)},keyboard:${css(keyboard)}}}))", null)
     }
 
     private fun handle(ask: JSONObject, reply: JavaScriptReplyProxy) {
@@ -116,8 +140,23 @@ class MainActivity : Activity() {
                     .addOnFailureListener { answer(reply, "") }
             }
             "awake" -> if (ask.optBoolean("on")) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            "bars" -> { bars(ask.optBoolean("dark")); tellInsets() }
             "tap" -> web.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             "copy" -> getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Tandem", ask.optString("text")))
+        }
+    }
+
+    /** Light clock and battery icons over the dark viewer, dark ones over a light page. */
+    private fun bars(darkPage: Boolean) {
+        val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        val darkIcons = !darkPage && !night
+        if (Build.VERSION.SDK_INT >= 30) {
+            val both = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.insetsController?.setSystemBarsAppearance(if (darkIcons) both else 0, both)
+        } else {
+            val both = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = window.decorView.systemUiVisibility.let { if (darkIcons) it or both else it and both.inv() }
         }
     }
 

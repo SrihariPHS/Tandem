@@ -21,7 +21,7 @@
   }
   @starting-style { dialog[open] { translate: 0 100%; } }
   dialog::backdrop { background: rgb(0 0 0 / 0.45); }
-  .body { padding: 1.1rem 1.25rem calc(env(safe-area-inset-bottom, 0px) + 1.25rem); display: grid; gap: 1.1rem; }
+  .body { padding: 1.1rem 1.25rem calc(var(--safe-bottom) + 1.25rem); display: grid; gap: 1.1rem; }
   header { display: flex; align-items: center; justify-content: space-between; }
   header .button { min-height: 44px; padding: 0.4rem 1rem; }
   @media (min-width: 700px) { dialog { margin: auto auto max(var(--keyboard, 0px), 7dvh); border-radius: 24px; } }

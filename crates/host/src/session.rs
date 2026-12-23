@@ -205,8 +205,9 @@ impl Runner {
 
         let factory = factory();
         let pc = factory.create_peer_connection(RtcConfiguration::default())?;
-        // Start near a good picture; congestion control backs off within a second.
-        let _ = pc.set_bitrate(BitrateSettings { min_bitrate_bps: Some(100_000), start_bitrate_bps: Some(6_000_000), max_bitrate_bps: Some(100_000_000) });
+        // A low start: WebRTC probes upwards within a tenth of a second, while too
+        // much at once clogs a weak mobile link before the first picture lands.
+        let _ = pc.set_bitrate(BitrateSettings { min_bitrate_bps: Some(100_000), start_bitrate_bps: Some(2_000_000), max_bitrate_bps: Some(100_000_000) });
         let display = Arc::new(RwLock::new(chosen.clone()));
         self.wire(&pc, display.clone());
         let track = factory.create_video_track("screen", source);

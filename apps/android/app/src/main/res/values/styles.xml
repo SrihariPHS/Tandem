@@ -1,5 +1,5 @@
 <resources>
-    <color name="ground">#101214</color>
+    <color name="ground">#f4f5f6</color>
     <style name="Tandem" parent="android:Theme.DeviceDefault.DayNight">
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowActionBar">false</item>

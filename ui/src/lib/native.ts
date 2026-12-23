@@ -2,7 +2,7 @@
  * What the phone apps add to the page. In a browser every call quietly does
  * nothing, or uses the browser's own version.
  */
-type Ask = { do: "scan" } | { do: "awake"; on: boolean } | { do: "tap" } | { do: "copy"; text: string };
+type Ask = { do: "scan" } | { do: "awake"; on: boolean } | { do: "bars"; dark: boolean } | { do: "tap" } | { do: "copy"; text: string };
 
 const ios = (window as any).webkit?.messageHandlers?.tandem as { postMessage(m: Ask): Promise<unknown> } | undefined;
 const android = (window as any).TandemShell as { postMessage(m: string): void; onmessage: ((e: MessageEvent) => void) | null } | undefined;
@@ -18,6 +18,8 @@ const tell = (m: Ask) => {
 };
 
 export const keepAwake = (on: boolean) => tell({ do: "awake", on });
+/** Android needs telling which colour its clock and battery icons should be. */
+export const bars = (dark: boolean) => android?.postMessage(JSON.stringify({ do: "bars", dark } satisfies Ask));
 export const tap = () => (inApp ? tell({ do: "tap" }) : navigator.vibrate?.(12));
 
 export async function scan(): Promise<string | null> {
