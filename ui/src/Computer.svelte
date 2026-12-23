@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { call } from "./lib/api";
   import type { Permissions } from "./lib/types";
 
@@ -22,17 +23,19 @@
   // Each answer arrives when something changes, so nothing polls while idle.
   $effect(() => {
     const stop = new AbortController();
-    (async () => {
+    // Untracked: this loop writes `now`, and must not restart itself by reading it.
+    untrack(async () => {
       while (!stop.signal.aborted) {
         try {
           now = await call<State>(LOCAL, `/api/admin/state?since=${now?.version ?? 0}`, { token, signal: stop.signal });
           lost = false;
         } catch {
+          if (stop.signal.aborted) return;
           lost = true;
           await new Promise((r) => setTimeout(r, 2000));
         }
       }
-    })();
+    });
     return () => stop.abort();
   });
   const act = (body: object) => call(LOCAL, "/api/admin/do", { token, body }).catch(() => (lost = true));
@@ -41,6 +44,8 @@
 
   const viewing = $derived(now?.sessions.filter((s) => s.viewing) ?? []);
   const ready = $derived(now && now.tailscale === "ok" && (skipped || (now.screenAllowed && now.inputAllowed)));
+  /** The one thing to do next. Later steps wait their turn. */
+  const step = $derived(!now ? 0 : now.tailscale !== "ok" ? 1 : !now.screenAllowed ? 2 : 3);
   const options: [keyof Permissions, string, string][] = [
     ["view", "See the screen", ""],
     ["control", "Use the mouse and keyboard", ""],
@@ -77,10 +82,12 @@
       </section>
     {/if}
 
-    {#if !ready}
+    {#if now.requests.length}
+      <!-- A question about access deserves the whole window. -->
+    {:else if !ready}
       <h1>Let’s get this computer ready</h1>
       <ol>
-        <li class={{ done: now.tailscale === "ok" }}>
+        <li class={{ done: now.tailscale === "ok", later: false }}>
           <h2>Turn on Tailscale</h2>
           {#if now.tailscale !== "ok"}
             <p class="soft">
@@ -92,16 +99,16 @@
             {#if now.tailscale === "notInstalled"}<a class="button" href="https://tailscale.com/download" target="_blank" rel="noreferrer">Get Tailscale</a>{/if}
           {/if}
         </li>
-        <li class={{ done: now.screenAllowed }}>
+        <li class={{ done: now.screenAllowed, later: step < 2 }}>
           <h2>Let Tandem show the screen</h2>
-          {#if !now.screenAllowed}
+          {#if step === 2}
             <p class="soft">{now.os === "macos" ? "Your Mac will ask. Switch on Tandem in the list that opens, then choose Quit & Reopen." : "Sign in to the desktop on this computer, then open Tandem there."}</p>
             {#if now.os === "macos"}<button class="button" onclick={() => act({ do: "askScreen" })}>Open the setting</button>{/if}
           {/if}
         </li>
-        <li class={{ done: now.inputAllowed }}>
+        <li class={{ done: now.inputAllowed, later: step < 3 }}>
           <h2>Let Tandem use the mouse and keyboard</h2>
-          {#if !now.inputAllowed}
+          {#if step === 3}
             <p class="soft">Switch on Tandem in the list that opens. Without this, your phone can look but not touch.</p>
             <button class="button" onclick={() => act({ do: "askInput" })}>Open the setting</button>
           {/if}
@@ -109,7 +116,7 @@
       </ol>
       {#if now.tailscale === "ok" && now.screenAllowed}<button class="link" onclick={() => (skipped = true)}>Skip, I only want to look</button>{/if}
     {:else}
-      {#if !viewing.length && !now.requests.length}
+      {#if !viewing.length}
         <header>
           <h1>{now.enabled ? `${now.name} is ready` : "Connections are off"}</h1>
           <p class="soft">{!now.enabled ? "Nobody can connect until you turn this back on." : now.devices.length ? "Nobody is viewing this screen." : "Add your phone to see and use this computer from anywhere."}</p>
@@ -180,7 +187,7 @@
   ol { counter-reset: step; }
   ol li { counter-increment: step; background: var(--surface); border-radius: var(--radius); padding: 1.1rem 1.2rem 1.1rem 3.6rem; position: relative; display: grid; gap: 0.7rem; justify-items: start; }
   ol li::before { content: counter(step); position: absolute; left: 1.1rem; top: 1rem; width: 1.7rem; height: 1.7rem; border-radius: 50%; display: grid; place-items: center; background: var(--sunken); font-weight: 650; font-size: 0.9rem; }
-  ol li.done { color: var(--soft); }
+  ol li.done, ol li.later { color: var(--soft); }
   ol li.done::before { content: "✓"; background: var(--ink); color: var(--ground); }
   a.button { text-decoration: none; }
   ul li { background: var(--surface); border-radius: var(--radius); }

@@ -28,8 +28,15 @@ pub fn allowed() -> bool {
     CGPreflightScreenCaptureAccess()
 }
 
+/// macOS shows its own prompt once ever, so open the setting as well.
 pub fn ask() {
-    CGRequestScreenCaptureAccess();
+    if !CGRequestScreenCaptureAccess() {
+        open_privacy("Privacy_ScreenCapture");
+    }
+}
+
+pub fn open_privacy(pane: &str) {
+    let _ = std::process::Command::new("/usr/bin/open").arg(format!("x-apple.systempreferences:com.apple.preference.security?{pane}")).spawn();
 }
 
 pub fn displays() -> Vec<Display> {

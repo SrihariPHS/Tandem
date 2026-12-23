@@ -67,6 +67,9 @@ pub type Buffer = Box<dyn VideoBuffer>;
 
 pub use platform::{Capture, displays};
 
+#[cfg(target_os = "macos")]
+pub use mac::open_privacy;
+
 /// Whether this process may record the screen.
 pub fn allowed() -> bool {
     platform::allowed()

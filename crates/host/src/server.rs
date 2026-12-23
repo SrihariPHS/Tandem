@@ -393,7 +393,9 @@ struct Since {
 /// Answers when something changed, so the window never has to poll.
 async fn admin_state(State(host): State<Arc<Host>>, Query(q): Query<Since>) -> Json<Value> {
     let mut changes = host.changes();
-    let _ = tokio::time::timeout(Duration::from_secs(25), changes.wait_for(|v| *v != q.since)).await;
+    // No event says a system permission was granted, so look often during setup.
+    let wait = if screen::allowed() && input::allowed() { 25 } else { 2 };
+    let _ = tokio::time::timeout(Duration::from_secs(wait), changes.wait_for(|v| *v != q.since)).await;
     let version = *changes.borrow();
     let tailscale = host.tailnet.status();
     let code = host.pairing.code().map(|c| {
