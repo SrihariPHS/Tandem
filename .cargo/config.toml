@@ -1,0 +1,6 @@
+# Both match how the prebuilt libwebrtc was made.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.'cfg(target_os = "macos")']
+rustflags = ["-C", "link-args=-ObjC"]
