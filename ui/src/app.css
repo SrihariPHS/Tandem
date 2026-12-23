@@ -46,6 +46,7 @@ button {
 .button:active { transform: scale(0.975); opacity: 0.86; }
 .button:disabled { opacity: 0.45; cursor: default; }
 .link { color: var(--soft); min-height: 44px; padding: 0 0.5rem; text-decoration: underline; text-underline-offset: 3px; }
+.page .link { margin-inline: -0.5rem; }
 .soft { color: var(--soft); }
 .bad { color: var(--bad); }
 .field {

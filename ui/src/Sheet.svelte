@@ -15,14 +15,14 @@
 
 <style>
   dialog {
-    margin: auto auto 0; width: min(100%, 34rem); max-width: 100%; max-height: 86dvh; padding: 0; border: 0;
+    margin: auto auto var(--keyboard, 0); width: min(100%, 34rem); max-width: 100%; max-height: calc(var(--visible, 100dvh) * 0.88); padding: 0; border: 0;
     border-radius: 24px 24px 0 0; background: var(--ground); color: var(--ink); overscroll-behavior: contain;
-    transition: translate 260ms var(--ease);
+    transition: translate 260ms var(--ease), margin-bottom 200ms var(--ease);
   }
   @starting-style { dialog[open] { translate: 0 100%; } }
   dialog::backdrop { background: rgb(0 0 0 / 0.45); }
   .body { padding: 1.1rem 1.25rem calc(env(safe-area-inset-bottom, 0px) + 1.25rem); display: grid; gap: 1.1rem; }
   header { display: flex; align-items: center; justify-content: space-between; }
   header .button { min-height: 44px; padding: 0.4rem 1rem; }
-  @media (min-width: 700px) { dialog { margin: auto; border-radius: 24px; } }
+  @media (min-width: 700px) { dialog { margin: auto auto max(var(--keyboard, 0px), 7dvh); border-radius: 24px; } }
 </style>

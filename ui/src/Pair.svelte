@@ -83,7 +83,7 @@
 </main>
 
 <style>
-  main { min-height: 100dvh; display: grid; grid-template-rows: auto 1fr; justify-items: start; }
+  main { min-height: var(--visible, 100dvh); display: grid; grid-template-rows: auto 1fr; justify-items: start; }
   .middle { grid-row: 2; align-self: center; width: 100%; display: grid; gap: 1.1rem; justify-items: start; padding-bottom: 8dvh; }
   form { width: 100%; display: grid; gap: 0.8rem; }
   .code { font-size: 2rem; letter-spacing: 0.3em; text-align: center; font-variant-numeric: tabular-nums; }

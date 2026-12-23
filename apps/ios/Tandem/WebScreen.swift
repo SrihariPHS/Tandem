@@ -15,9 +15,9 @@ struct WebScreen: UIViewRepresentable {
         configuration.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page, name: "tandem")
         configuration.allowsInlineMediaPlayback = true
         configuration.mediaTypesRequiringUserActionForPlayback = []
-        let web = WKWebView(frame: .zero, configuration: configuration)
+        let web = PlainWebView(frame: .zero, configuration: configuration)
         web.navigationDelegate = context.coordinator
-        web.scrollView.isScrollEnabled = false
+        web.scrollView.bounces = false
         web.scrollView.contentInsetAdjustmentBehavior = .never
         web.isOpaque = false
         web.backgroundColor = .clear
@@ -62,6 +62,11 @@ struct WebScreen: UIViewRepresentable {
         /// iOS may reclaim the page's memory in the background; bring it straight back.
         func webViewWebContentProcessDidTerminate(_ web: WKWebView) { web.load(URLRequest(url: WebScreen.home)) }
     }
+}
+
+/// Tandem draws its own row of keys, so the arrows iOS adds above the keyboard would only take space.
+final class PlainWebView: WKWebView {
+    override var inputAccessoryView: UIView? { nil }
 }
 
 /// Serves the bundled interface, and nothing else.

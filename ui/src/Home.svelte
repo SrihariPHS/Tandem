@@ -11,6 +11,8 @@
 
   let listed = $state<Listed[]>();
   let looking = $state(true);
+  /** The steps for adding a computer, also shown when there are none yet. */
+  let guide = $state(false);
   let adding = $state(false);
   let typed = $state("");
   let editing = $state(false);
@@ -47,8 +49,9 @@
 
 <svelte:document onvisibilitychange={() => !document.hidden && look()} />
 
-{#if !paired.list.length && !unpaired.length}
+{#if guide || (!paired.list.length && !unpaired.length)}
 <main class="page first">
+  {#if guide}<button class="link back" onclick={() => (guide = false)}>Back to your devices</button>{/if}
   <svg class="scene" viewBox="0 0 320 210" aria-hidden="true">
     <rect x="28" y="22" width="212" height="140" rx="14" fill="#17191b" /><rect x="37" y="31" width="194" height="122" rx="7" fill="#fff" />
     <path d="M112 162h44l7 24h-58z" fill="#17191b" /><rect x="86" y="182" width="96" height="9" rx="4.5" fill="#17191b" />
@@ -65,7 +68,7 @@
       <path d="M202 112V97h15M247 97h15v15M262 142v15h-15M217 157h-15v-15" fill="none" stroke="#1c7a50" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" />
     </g>
   </svg>
-  <h1>Add your computer</h1>
+  <h1>{paired.list.length ? "Add another computer" : "Add your computer"}</h1>
   <ol>
     <li>Go to the computer and open Tandem.</li>
     <li>Choose <b>Add a device</b>. A square code appears.</li>
@@ -116,20 +119,18 @@
   {/if}
 
   <footer>
-    <button class="button quiet" onclick={() => (inApp ? scanCode() : (adding = true))}>{inApp ? "Scan a code" : "Add a device"}</button>
+    <button class="button quiet" onclick={() => (guide = true)}>Add a device</button>
     {#if paired.list.length}<button class="link" onclick={() => (editing = !editing)}>{editing ? "Done" : "Edit list"}</button>{/if}
   </footer>
-  {#if inApp}<button class="link" onclick={() => (adding = true)}>Type the computer’s name instead</button>{/if}
-  {#if unread}<p class="bad" role="alert">That code isn’t from Tandem. Look for the one under “Add a device” on your computer.</p>{/if}
 </main>
 {/if}
 
 {#if adding}
-  <Sheet title="Add a device" onclose={() => (adding = false)}>
-    <p>On the other computer, open Tandem and choose <b>Add a device</b>. Then point this device’s camera at the square code.</p>
+  <Sheet title="Type its name" onclose={() => (adding = false)}>
     <form onsubmit={(e) => { e.preventDefault(); adding = false; onpair(typed.trim().replace(/^https?:\/\//, "").replace(/[/#].*$/, "").replace(/:\d+$/, "")); }}>
-      <label for="addr" class="soft">No camera? Type the computer’s Tailscale name.</label>
-      <input id="addr" class="field" bind:value={typed} autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="kitchen-pc" />
+      <label for="addr" class="soft">Use the address shown under the square code, or the computer’s name in Tailscale.</label>
+      <!-- svelte-ignore a11y_autofocus -->
+      <input id="addr" autofocus class="field" bind:value={typed} autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="kitchen-pc" />
       <button class="button wide" disabled={!typed.trim()}>Find it</button>
     </form>
     {#if without.length}
@@ -140,15 +141,15 @@
 
 <style>
   main { display: grid; gap: 1.6rem; justify-items: stretch; }
-  main > .link { justify-self: start; padding-left: 0; }
-  .first { min-height: 100dvh; grid-template-rows: auto auto 1fr auto; gap: 1.4rem; padding-top: calc(env(safe-area-inset-top, 0px) + 1rem); }
+  .back { align-self: start; }
+  .first { min-height: 100dvh; display: flex; flex-direction: column; align-items: stretch; gap: 1.4rem; padding-top: calc(env(safe-area-inset-top, 0px) + 1rem); }
   .scene { width: 100%; max-height: 34dvh; background: #ffd447; border-radius: 26px; padding: 0.6rem; }
   .held { animation: arrive 900ms var(--ease) both; }
   @keyframes arrive { from { transform: translate(46px, 30px); } }
   ol { margin: 0; padding: 0; list-style: none; counter-reset: step; display: grid; gap: 0.95rem; align-content: start; font-size: 1.1rem; }
   ol li::before { content: counter(step); font-weight: 700; width: 2rem; height: 2rem; display: grid; place-items: center; border-radius: 50%; background: var(--sunken); position: absolute; left: 0; top: 0; }
   ol li { counter-increment: step; position: relative; padding-left: 2.8rem; min-height: 2rem; padding-top: 0.15rem; }
-  .do { display: grid; gap: 0.4rem; justify-items: center; }
+  .do { display: grid; gap: 0.4rem; justify-items: center; margin-top: auto; }
   @media (min-width: 700px) { .first { min-height: 0; padding-top: 8dvh; } .do { justify-items: start; } }
   @media (max-height: 480px) { .scene { display: none; } }
   @media (prefers-reduced-motion: reduce) { .held { animation: none; } }

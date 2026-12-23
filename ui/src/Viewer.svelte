@@ -5,6 +5,7 @@
   import { sendFile } from "./lib/api";
   import { connectionTo } from "./lib/connection.svelte";
   import { Gestures, layout, type Mode } from "./lib/gestures";
+  import { keyboard } from "./lib/keyboard.svelte";
   import { eventsFor, press, terminalBytes, textChange } from "./lib/keys";
   import { copyText, keepAwake, tap } from "./lib/native";
   import { paired } from "./lib/paired.svelte";
@@ -67,6 +68,11 @@
     sized();
     showing = true;
     stale = false;
+    // Said once, to someone holding the phone upright in front of a wide screen.
+    if (innerWidth < 500 && innerHeight > innerWidth && video.videoWidth > video.videoHeight && !localStorage.getItem("tandem.turned")) {
+      localStorage.setItem("tandem.turned", "1");
+      toast = "Turn your phone sideways for a bigger picture, or pinch to zoom in.";
+    }
   }
 
   /** Keeps the last picture on screen while reconnecting instead of going black. */
@@ -115,7 +121,7 @@
   });
   $effect(() => {
     if (!toast) return;
-    const t = setTimeout(() => (toast = ""), 4500);
+    const t = setTimeout(() => (toast = ""), 3000 + toast.length * 45);
     return () => clearTimeout(t);
   });
 
@@ -163,6 +169,11 @@
   let before = SEED;
   function reseed() { typer.value = before = SEED; typer.setSelectionRange(SEED.length, SEED.length); }
   function openKeyboard() { typing = true; reseed(); typer.focus(); }
+  function type() {
+    if (terminal !== undefined) shell?.focus();
+    else if (typing) typer.blur();
+    else openKeyboard();
+  }
   function typed(e: Event) {
     const now = typer.value;
     for (const ev of eventsFor(textChange(before, now), held)) connection.input(ev);
@@ -192,6 +203,7 @@
   /* Commands */
 
   let terminal = $state<number>();
+  let shell = $state<{ focus(): void }>();
   // xterm is only loaded by people who use it.
   const TerminalView = import.meta.env.SSR ? undefined : () => import("./Terminal.svelte");
   function openCommands() {
@@ -237,7 +249,7 @@
 
 <svelte:window onkeydown={(e) => hardware(e, true)} onkeyup={(e) => hardware(e, false)} onblur={() => gestures.cancel()} />
 
-<div class="viewer">
+<div class={["viewer", { keyboardUp: keyboard.up }]}>
   <div class="stage" bind:this={stage} role="application" aria-label="Screen of {name}" oncontextmenu={(e) => e.preventDefault()}
     onpointerdown={pointerdown} onpointermove={pointermove} onpointerup={pointerup} onpointercancel={() => gestures.cancel()}>
     <!-- svelte-ignore a11y_media_has_caption -->
@@ -278,7 +290,7 @@
         <button aria-label="Hide commands" onclick={() => (terminal = undefined)}><Icon name="down" /></button>
       </header>
       {#await TerminalView() then T}
-        {#key terminal}<T.default {connection} id={terminal} onexit={() => exited(terminal!)} />{/key}
+        {#key terminal}<T.default bind:this={shell} {connection} id={terminal} onexit={() => exited(terminal!)} />{/key}
       {/await}
     </section>
   {/if}
@@ -286,15 +298,18 @@
   {#if typing || terminal !== undefined}
     <!-- Buttons must not take focus, or the phone's keyboard would close. -->
     <div class="keys" role="toolbar" aria-label="Extra keys" tabindex="-1" onpointerdown={(e) => e.preventDefault()}>
+      <div class="run">
       {#each modifiers as m (m.code)}<button class={{ on: held.includes(m.code) }} aria-pressed={held.includes(m.code)} onclick={() => toggle(m.code)}>{m.label}</button>{/each}
       {#each extra as [code, label] (code)}<button onclick={() => key(code)}>{label}</button>{/each}
       {#if held.includes("ControlLeft")}{#each ["KeyC", "KeyD", "KeyZ"] as c (c)}<button onclick={() => key(c)}>{c.slice(3)}</button>{/each}{/if}
+      </div>
+      {#if keyboard.up}<button aria-label="Hide the keyboard" onclick={() => (document.activeElement as HTMLElement)?.blur()}><Icon name="down" size={20} /></button>{/if}
     </div>
   {/if}
 
   <nav aria-label="Controls">
     <button onclick={() => (panel = "devices")}><Icon name="screens" /><span>Devices</span></button>
-    <button class={{ on: typing }} disabled={!may?.control || terminal !== undefined} onclick={() => (typing ? ((typing = false), typer.blur()) : openKeyboard())}><Icon name="keyboard" /><span>Type</span></button>
+    <button class={{ on: typing }} disabled={terminal === undefined && !may?.control} onclick={type}><Icon name="keyboard" /><span>Type</span></button>
     {#if may?.commands}<button class={{ on: terminal !== undefined }} onclick={() => (terminal === undefined ? openCommands() : (terminal = undefined))}><Icon name="commands" /><span>Commands</span></button>{/if}
     {#if zoom > 1.01}<button onclick={() => gestures.setView({ zoom: 1, x: 0, y: 0 })}><b>{zoom.toFixed(1)}×</b><span>Fit</span></button>{/if}
     <button onclick={() => (panel = "more")}><Icon name="more" /><span>More</span></button>
@@ -351,6 +366,9 @@
 
 <style>
   .viewer { position: fixed; inset: 0; height: 100dvh; display: flex; flex-direction: column; background: #000; color: #f2f3f4; color-scheme: dark; }
+  .viewer.keyboardUp { bottom: auto; top: var(--shift); height: var(--visible); }
+  .keyboardUp nav { display: none; }
+  .keyboardUp .terminal { height: calc(100% - 60px - env(safe-area-inset-top, 0px)); }
   .stage { flex: 1; position: relative; overflow: hidden; touch-action: none; cursor: default; min-height: 0; margin-top: env(safe-area-inset-top, 0px); }
   video, canvas { position: absolute; max-width: none; pointer-events: none; object-fit: fill; }
   canvas { opacity: 0.45; }
@@ -365,7 +383,8 @@
   nav button.on { color: #fff; background: #2c3135; }
   nav button:disabled { opacity: 0.35; }
   nav b { height: 24px; line-height: 24px; font-size: 1rem; }
-  .keys { display: flex; gap: 6px; padding: 8px; overflow-x: auto; background: #1a1d20; scrollbar-width: none; }
+  .keys { display: flex; gap: 6px; padding: 8px; background: #1a1d20; }
+  .run { display: flex; gap: 6px; flex: 1; min-width: 0; overflow-x: auto; border-radius: 10px; scrollbar-width: none; }
   .keys button { min-width: 46px; height: 44px; padding: 0 12px; border-radius: 10px; background: #2c3135; font-size: 0.95rem; flex: none; }
   .keys button.on { background: #f2f3f4; color: #15181b; }
   .typer { position: absolute; bottom: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; resize: none; }
