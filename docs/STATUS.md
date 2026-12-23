@@ -19,11 +19,35 @@ Read this first when resuming. Update it whenever something is verified.
 
 ## Host and viewer matrix
 
+"Real" means a real desktop. "Test screen" means the built-in synthetic display. CI means a disposable GitHub machine.
+
 | | See and control it | Use it to control others |
 |---|---|---|
-| macOS | Verified viewing (Mac mini M4) | Any modern browser |
-| Windows | Written, not yet built | Any modern browser |
-| Linux X11 | Written, not yet built | Any modern browser |
-| Linux Wayland | Written. The desktop asks for consent each time | Any modern browser |
-| Android | Planned: view and control through Android's own consent screens | Browser, app planned |
-| iPhone, iPad | View only at best: iOS lets no app control it | Safari, app planned |
+| macOS | Real viewing on a Mac mini M4. Control only against the test screen: this Mac has not granted Accessibility | Chrome verified. Safari not yet |
+| Windows | Compiles and lints in CI. Not yet run | Any modern browser, unverified |
+| Linux X11 | Real capture and typing seen in CI; clicking and clipboard fixes await a run | Chrome verified in CI |
+| Linux Wayland | Written, never run. The desktop asks for consent each time | Same as above |
+| Android | Not possible yet | App written, not yet built |
+| iPhone, iPad | iOS lets no app control it | App builds for the simulator, not yet opened |
+
+No physical phone has been tested.
+
+## Measured so far
+
+Mac mini M4, viewer in Chrome on the same Mac, so radio time is excluded.
+
+- Host file: 17.8 MB. Idle: 0% CPU, 12 to 14 MB.
+- Tap to picture: 407 to 553 ms median. First pairing and picture: 0.4 to 1.5 s.
+- Screen to eye: 46 to 89 ms median, 117 to 149 ms at the 95th percentile.
+- While viewing: 3.3 to 4.1% CPU, 47 to 62 MB, hardware H.264, about 6 ms to encode a frame.
+- The picture returns about 0.65 s after a restarted host answers.
+
+These benchmark runs were held near 17 fps by macOS slowing timers in the shell that ran them. Figures at 60 fps are still owed.
+
+Website: no axe violations at 1440 and 390 wide, no sideways scrolling from 320 to 1440, main content in 0.7 s on a throttled phone.
+
+## Still to prove
+
+- Bad networks (`e2e/network.mjs`), long sessions, sleep and wake, changing network, battery use.
+- The desktop window on all three systems, both phone apps, and Safari.
+- Signed installers, which need an Apple certificate and a Windows one.

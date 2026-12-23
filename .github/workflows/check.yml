@@ -90,6 +90,10 @@ jobs:
           else
             TANDEM_BIN="$TANDEM_BIN.exe" npm run desktop
           fi
+      - name: Bad networks
+        if: runner.os == 'Linux'
+        working-directory: e2e
+        run: TANDEM_BIN="$PWD/../target/test-screen/release/tandem" node network.mjs
       - name: Measure
         working-directory: e2e
         run: TANDEM_BIN="$PWD/../target/test-screen/release/tandem${{ runner.os == 'Windows' && '.exe' || '' }}" node bench.mjs

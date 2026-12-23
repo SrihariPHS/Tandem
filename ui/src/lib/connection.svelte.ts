@@ -6,6 +6,8 @@ export type Status = "connecting" | "ready" | "lost" | "ended";
 export interface Quality { maxEdge: number; fps: number; kbps: number }
 
 const PING_EVERY = 10_000;
+/** A busy mobile link can take seconds to answer; a dead one never does. */
+const PATIENCE = 5000;
 const reasons: Record<string, string> = {
   stopped: "The computer ended this session.",
   revoked: "This device is no longer allowed on that computer.",
@@ -54,7 +56,7 @@ export class Connection {
     ws.binaryType = "arraybuffer";
     this.#ws = ws;
     // A phone that changed network may otherwise wait minutes for a dead socket.
-    const patience = setTimeout(() => ws.close(), 8000);
+    const patience = setTimeout(() => ws.close(), PATIENCE);
     ws.onopen = () => ws.send(JSON.stringify({ token: this.computer.token }));
     ws.onmessage = (e) => {
       if (this.#ws !== ws) return;
@@ -75,7 +77,7 @@ export class Connection {
         return;
       }
       this.status = "lost";
-      if (!document.hidden) this.#retry = setTimeout(() => this.#connect(), Math.min(5000, 250 * 2 ** this.#tries++));
+      if (!document.hidden) this.#retry = setTimeout(() => this.#connect(), Math.min(2000, 250 * 2 ** this.#tries++));
     };
   }
 
@@ -90,7 +92,7 @@ export class Connection {
         this.#tries = 0;
         paired.change(this.computer.id, { name: m.name, os: m.os, lastUsed: Date.now() });
         clearInterval(this.#pinger);
-        this.#pinger = setInterval(() => this.#say({ t: "ping", n: performance.now() }), PING_EVERY);
+        this.#pinger = setInterval(() => this.#check(PATIENCE), PING_EVERY);
         for (const id of this.#terminals.keys()) this.#say({ t: "termAttach", id, cols: 80, rows: 24 });
         break;
       case "state": {
@@ -185,14 +187,19 @@ export class Connection {
       this.#tries = 0;
       return this.#connect();
     }
+    this.#check(2000, () => this.#watching && (restartView || !this.#pc) && this.#startView());
+    if (this.#watching && !this.#pc) this.#startView();
+  }
+
+  /** Asks for a sign of life. A lost network often closes nothing, so silence means start again. */
+  #check(patience: number, alive?: () => void) {
     const ws = this.#ws, before = this.#heard;
     this.#say({ t: "ping", n: performance.now() });
     setTimeout(() => {
-      if (this.#ws !== ws) return;
+      if (this.#ws !== ws || document.hidden) return;
       if (this.#heard === before) this.#connect();
-      else if (this.#watching && (restartView || !this.#pc)) this.#startView();
-    }, 1200);
-    if (this.#watching && !this.#pc) this.#startView();
+      else alive?.();
+    }, patience);
   }
 
   sleep() {
