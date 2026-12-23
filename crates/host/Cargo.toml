@@ -11,6 +11,10 @@ name = "tandem_host"
 name = "tandem"
 path = "src/main.rs"
 
+[features]
+# Replaces the real screen with a synthetic one that carries a clock.
+test-screen = []
+
 [dependencies]
 anyhow = "1"
 axum = { version = "0.8", features = ["ws"] }

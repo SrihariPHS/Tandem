@@ -36,7 +36,7 @@ export async function call<T>(addr: string, path: string, options: { method?: st
 export interface Hello { id: string; name: string; os: string; enabled: boolean }
 export const hello = (addr: string) => call<Hello>(addr, "/api/hello", { signal: AbortSignal.timeout(6000) });
 
-type PairReply = { status: "allowed"; token: string } | { status: "waiting"; ticket?: string } | { status: "denied" | "expired" };
+type PairReply = { status: "allowed"; token: string } | { status: "waiting"; ticket?: string } | { status: "denied" } | { status: "expired" };
 
 /** Pairs with a code, or asks the person at the computer and waits for them. */
 export async function pair(addr: string, code: string | undefined, signal: AbortSignal): Promise<Paired> {

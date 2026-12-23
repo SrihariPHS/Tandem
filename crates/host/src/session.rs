@@ -15,11 +15,10 @@ use futures_util::{SinkExt, StreamExt};
 use libwebrtc::{
     data_channel::DataChannel,
     ice_candidate::IceCandidate,
-    peer_connection::{AnswerOptions, PeerConnection, PeerConnectionState},
+    peer_connection::{AnswerOptions, BitrateSettings, PeerConnection, PeerConnectionState},
     peer_connection_factory::{PeerConnectionFactory, RtcConfiguration, native::PeerConnectionFactoryExt},
     session_description::{SdpType, SessionDescription},
     video_source::{VideoResolution, native::NativeVideoSource},
-    MediaType,
 };
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
@@ -202,11 +201,12 @@ impl Runner {
 
         let factory = factory();
         let pc = factory.create_peer_connection(RtcConfiguration::default())?;
+        // Start near a good picture; congestion control backs off within a second.
+        let _ = pc.set_bitrate(BitrateSettings { min_bitrate_bps: Some(100_000), start_bitrate_bps: Some(6_000_000), max_bitrate_bps: Some(100_000_000) });
         let display = Arc::new(RwLock::new(chosen.clone()));
         self.wire(&pc, display.clone());
         let track = factory.create_video_track("screen", source);
         pc.add_track(track.into(), &["tandem"])?;
-        prefer_h264(&pc, &factory);
         let sdp = answer(&pc, &sdp, self.loopback).await?;
         self.say(json!({"t": "answer", "sdp": sdp, "display": chosen.id}));
         self.view = Some(View {
@@ -432,23 +432,56 @@ fn fingerprint(sdp: &str) -> Option<&str> {
     sdp.lines().find_map(|l| l.strip_prefix("a=fingerprint:"))
 }
 
+/// Browsers claim H.264 level 3.1 (720p) out of habit, which makes hardware
+/// encoders refuse a full-size screen and WebRTC fall back to slow software.
+/// Every decoder we meet handles 5.2. Any that plays High plays Constrained
+/// High, which is what hardware encoders here offer.
+fn realistic_h264(sdp: &str) -> String {
+    const KEY: &str = "profile-level-id=";
+    sdp.split_inclusive('\n')
+        .map(|line| match line.find(KEY).map(|i| i + KEY.len()) {
+            Some(i) if line.get(i..i + 6).is_some_and(|v| v.ends_with("1f")) => {
+                let profile = if &line[i..i + 4] == "6400" { "640c" } else { &line[i..i + 4] };
+                format!("{}{profile}34{}", &line[..i], &line[i + 6..])
+            }
+            _ => line.into(),
+        })
+        .collect()
+}
+
+fn level(s: &str) -> String { if std::env::var_os("NOLEVEL").is_some() { s.into() } else { realistic_h264(s) } }
+
 async fn answer(pc: &PeerConnection, offer: &str, loopback: bool) -> Result<String> {
-    let offer = SessionDescription::parse(&scrub(offer, loopback), SdpType::Offer).context("The viewer sent an unreadable offer")?;
+    let offer = SessionDescription::parse(&prefer_h264(&level(&scrub(offer, loopback))), SdpType::Offer).context("The viewer sent an unreadable offer")?;
     pc.set_remote_description(offer).await?;
     let answer = pc.create_answer(AnswerOptions::default()).await?;
     pc.set_local_description(answer.clone()).await?;
     Ok(scrub(&answer.to_string(), loopback))
 }
 
-/// Every phone decodes H.264 in hardware, which is what saves its battery.
-fn prefer_h264(pc: &PeerConnection, factory: &PeerConnectionFactory) {
-    let mut codecs = factory.get_rtp_sender_capabilities(MediaType::Video).codecs;
-    codecs.sort_by_key(|c| !c.mime_type.eq_ignore_ascii_case("video/H264"));
-    for t in pc.transceivers() {
-        if let Err(e) = t.set_codec_preferences(codecs.clone()) {
-            tracing::debug!("codec order was not accepted: {e:?}");
+/// Puts H.264 first in the viewer's offer, best profile leading. Every phone
+/// decodes it in hardware, which is what saves its battery, but the sender
+/// follows the offer's order and browsers list software VP8 first.
+fn prefer_h264(sdp: &str) -> String {
+    let rank = |payload: &str| {
+        let is_h264 = sdp.lines().any(|l| l.strip_prefix("a=rtpmap:").and_then(|l| l.strip_prefix(payload)).is_some_and(|l| l.starts_with(" H264/")));
+        let settings = sdp.lines().find_map(|l| l.strip_prefix("a=fmtp:")?.strip_prefix(payload)?.strip_prefix(' ')).unwrap_or_default();
+        match (is_h264 && settings.contains("packetization-mode=1"), settings) {
+            (true, s) if s.contains("profile-level-id=640c") => 0,
+            (true, s) if s.contains("profile-level-id=42e0") => 1,
+            _ => 2,
         }
-    }
+    };
+    sdp.split_inclusive('\n')
+        .map(|line| {
+            let Some(rest) = line.strip_prefix("m=video ") else { return line.into() };
+            let mut parts = rest.trim_end().split(' ');
+            let head: Vec<&str> = parts.by_ref().take(2).collect();
+            let mut payloads: Vec<&str> = parts.collect();
+            payloads.sort_by_key(|p| rank(p));
+            format!("m=video {} {}\r\n", head.join(" "), payloads.join(" "))
+        })
+        .collect()
 }
 
 /// Runs an authorised connection until either side ends it.
@@ -537,6 +570,19 @@ pub async fn run(host: Arc<Host>, socket: WebSocket, grant: crate::store::Grant,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_habitual_720p_limit_is_lifted() {
+        let line = "a=fmtp:1 packetization-mode=1;profile-level-id=64001f\r\na=fmtp:2 profile-level-id=42e028\r\n";
+        assert_eq!(realistic_h264(line), "a=fmtp:1 packetization-mode=1;profile-level-id=640c34\r\na=fmtp:2 profile-level-id=42e028\r\n");
+    }
+
+    #[test]
+    fn hardware_video_goes_first() {
+        let offer = "m=audio 9 X 1 2\r\nm=video 9 UDP 96 102 108 118\r\na=rtpmap:96 VP8/90000\r\na=rtpmap:102 H264/90000\r\na=fmtp:102 packetization-mode=0;profile-level-id=42e034\r\na=rtpmap:108 H264/90000\r\na=fmtp:108 packetization-mode=1;profile-level-id=42e034\r\na=rtpmap:118 H264/90000\r\na=fmtp:118 packetization-mode=1;profile-level-id=640c34\r\n";
+        let out = prefer_h264(offer);
+        assert!(out.starts_with("m=audio 9 X 1 2\r\nm=video 9 UDP 118 108 96 102\r\n"), "{out}");
+    }
 
     #[test]
     fn only_tailnet_addresses_are_offered_or_used() {

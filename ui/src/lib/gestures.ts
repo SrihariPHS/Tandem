@@ -44,7 +44,7 @@ export class Gestures {
   #most = 0;
   #held = false;
   #dragging = false;
-  #lastTap = 0;
+  #lastTap = -Infinity;
   #timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private send: (e: InputEvent) => void, private changed: () => void, private onHold: () => void = () => {}) {}

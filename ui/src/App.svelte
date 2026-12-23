@@ -1,0 +1,40 @@
+<script lang="ts">
+  import Computer from "./Computer.svelte";
+  import Home from "./Home.svelte";
+  import Pair from "./Pair.svelte";
+  import Viewer from "./Viewer.svelte";
+  import { paired } from "./lib/paired.svelte";
+
+  // Secrets arrive after "#", which browsers never send, and leave the address bar at once.
+  const hash = new URLSearchParams(location.hash.slice(1));
+  const admin = hash.get("local") ?? sessionStorage.getItem("tandem.local");
+  const code = hash.get("pair") ?? undefined;
+  if (location.hash) history.replaceState(null, "", location.pathname);
+  if (admin) sessionStorage.setItem("tandem.local", admin);
+
+  const served = location.protocol === "http:";
+  type Screen = { at: "home" } | { at: "pair"; addr: string; code?: string } | { at: "view"; id: string };
+  // A computer's own address opens straight onto that computer the first time.
+  const start: Screen = served && (code || !paired.list.length) ? { at: "pair", addr: location.hostname, ...(code ? { code } : {}) } : { at: "home" };
+  let screen = $state<Screen>(start);
+
+  // The phone's back gesture walks back through Tandem rather than leaving it.
+  function go(next: Screen) {
+    if (next.at !== "home") history.pushState(null, "");
+    screen = next;
+  }
+</script>
+
+<svelte:window onpopstate={() => (screen = { at: "home" })} />
+
+{#if admin}
+  <Computer token={admin} />
+{:else if screen.at === "pair"}
+  <Pair addr={screen.addr} code={screen.code} onpaired={(id) => (screen = { at: "view", id })} onback={paired.list.length ? () => (screen = { at: "home" }) : undefined} />
+{:else if screen.at === "view"}
+  {#key screen.id}
+    <Viewer id={screen.id} onswitch={(id) => (screen = { at: "view", id })} onhome={() => (screen = { at: "home" })} />
+  {/key}
+{:else}
+  <Home onopen={(id) => go({ at: "view", id })} onpair={(addr) => go({ at: "pair", addr })} />
+{/if}

@@ -3,14 +3,20 @@
 //! quiet. An unchanged screen costs almost nothing.
 
 #[cfg(not(target_os = "macos"))]
+#[cfg_attr(feature = "test-screen", allow(dead_code))]
 mod generic;
 #[cfg(target_os = "macos")]
+#[cfg_attr(feature = "test-screen", allow(dead_code))]
 mod mac;
+#[cfg(feature = "test-screen")]
+mod pattern;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(feature = "test-screen")))]
 use generic as platform;
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(feature = "test-screen")))]
 use mac as platform;
+#[cfg(feature = "test-screen")]
+use pattern as platform;
 
 use anyhow::Result;
 use libwebrtc::{
