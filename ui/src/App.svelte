@@ -17,6 +17,8 @@
   // A computer's own address opens straight onto that computer the first time.
   const start: Screen = served && (code || !paired.list.length) ? { at: "pair", addr: location.hostname, ...(code ? { code } : {}) } : { at: "home" };
   let screen = $state<Screen>(start);
+  /** A new object each time, so opening the same computer again starts afresh. */
+  const view = (id: string) => (screen = { at: "view", id });
 
   // The phone's back gesture walks back through Tandem rather than leaving it.
   function go(next: Screen) {
@@ -30,10 +32,10 @@
 {#if admin}
   <Computer token={admin} />
 {:else if screen.at === "pair"}
-  <Pair addr={screen.addr} code={screen.code} onpaired={(id) => (screen = { at: "view", id })} onback={paired.list.length ? () => (screen = { at: "home" }) : undefined} />
+  <Pair addr={screen.addr} code={screen.code} onpaired={view} onback={paired.list.length ? () => (screen = { at: "home" }) : undefined} />
 {:else if screen.at === "view"}
-  {#key screen.id}
-    <Viewer id={screen.id} onswitch={(id) => (screen = { at: "view", id })} onhome={() => (screen = { at: "home" })} />
+  {#key screen}
+    <Viewer id={screen.id} onswitch={view} onhome={() => (screen = { at: "home" })} />
   {/key}
 {:else}
   <Home onopen={(id) => go({ at: "view", id })} onpair={(addr) => go({ at: "pair", addr })} />

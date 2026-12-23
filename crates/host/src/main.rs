@@ -17,10 +17,6 @@ tandem — reach this computer from your own devices, over Tailscale
   tandem start               Accept connections again
 ";
 
-fn port() -> u16 {
-    std::env::var("TANDEM_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(server::PORT)
-}
-
 fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("TANDEM_LOG").unwrap_or_else(|_| "warn,tandem_host=info".into()))
@@ -65,7 +61,7 @@ async fn run() -> Result<()> {
     });
     eprintln!("Tandem is running. Press Ctrl+C to stop.");
     tokio::select! {
-        r = server::serve(host, port()) => r.context("Tandem could not start. Is it already running?"),
+        r = server::serve(host) => r.context("Tandem could not start. Is it already running?"),
         _ = tokio::signal::ctrl_c() => Ok(()),
     }
 }
@@ -75,7 +71,7 @@ async fn call(method: &str, path: &str, body: Option<Value>) -> Result<Value> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let raw = std::fs::read(data_dir().join("tandem.json")).context("Tandem has not been set up on this computer yet")?;
     let token = serde_json::from_slice::<Value>(&raw)?["adminToken"].as_str().context("settings are damaged")?.to_owned();
-    let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port())).await.context("Tandem is not running")?;
+    let mut s = tokio::net::TcpStream::connect(("127.0.0.1", server::port())).await.context("Tandem is not running")?;
     let body = body.map(|b| b.to_string()).unwrap_or_default();
     let head = format!(
         "{method} /api/admin{path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -104,7 +100,7 @@ async fn pair(commands: bool) -> Result<()> {
     let url = state["code"]["url"].as_str().context("no code")?;
     let code = qrcode::QrCode::new(url).map_err(|e| anyhow::anyhow!("{e}"))?;
     println!("{}", code.render::<qrcode::render::unicode::Dense1x2>().build());
-    println!("Scan this with your phone's camera, or open\n  http://{}:{}\nand enter {}. It works once, for five minutes.", state["address"].as_str().unwrap_or("localhost"), port(), state["code"]["digits"].as_str().unwrap_or_default());
+    println!("Scan this with your phone's camera, or open\n  http://{}:{}\nand enter {}. It works once, for five minutes.", state["address"].as_str().unwrap_or("localhost"), server::port(), state["code"]["digits"].as_str().unwrap_or_default());
     Ok(())
 }
 

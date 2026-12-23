@@ -25,12 +25,16 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     net::{IpAddr, Ipv4Addr, SocketAddr},
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
 use tokio::{io::AsyncWriteExt, net::TcpListener};
 
-pub const PORT: u16 = 48800;
+/// Fixed, so your other computers know where to look. Tests may move it.
+pub fn port() -> u16 {
+    static PORT: OnceLock<u16> = OnceLock::new();
+    *PORT.get_or_init(|| std::env::var("TANDEM_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(48800))
+}
 const VERSION: u32 = 1;
 const WHOIS_LIFE: Duration = Duration::from_secs(30);
 const DIRECTORY_LIFE: Duration = Duration::from_secs(5);
@@ -119,8 +123,8 @@ fn own_origin(origin: &str) -> bool {
         return true;
     }
     let Some(authority) = origin.strip_prefix("http://").or_else(|| origin.strip_prefix("https://")) else { return false };
-    let (host, port) = split_host(authority);
-    port == Some(PORT) && private_host(&host)
+    let (host, at) = split_host(authority);
+    at == Some(port()) && private_host(&host)
 }
 
 async fn gate(State(host): State<Arc<Host>>, ConnectInfo(peer): ConnectInfo<SocketAddr>, mut request: Request, next: Next) -> Response {
@@ -297,8 +301,8 @@ async fn devices(State(host): State<Arc<Host>>, Extension(caller): Extension<Cal
 async fn ask_hello(addr: IpAddr) -> Option<Value> {
     use tokio::io::AsyncReadExt;
     tokio::time::timeout(Duration::from_millis(1200), async {
-        let mut s = tokio::net::TcpStream::connect((addr, PORT)).await.ok()?;
-        let host = SocketAddr::new(addr, PORT);
+        let mut s = tokio::net::TcpStream::connect((addr, port())).await.ok()?;
+        let host = SocketAddr::new(addr, port());
         s.write_all(format!("GET /api/hello HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes()).await.ok()?;
         let mut raw = Vec::new();
         s.take(16 * 1024).read_to_end(&mut raw).await.ok()?;
@@ -397,7 +401,7 @@ async fn admin_state(State(host): State<Arc<Host>>, Query(q): Query<Since>) -> J
             Some(Ok(s)) => s.addrs.first().copied(),
             _ => None,
         };
-        let url = format!("http://{}/#pair={}", SocketAddr::new(addr.unwrap_or(Ipv4Addr::LOCALHOST.into()), PORT), c.secret);
+        let url = format!("http://{}/#pair={}", SocketAddr::new(addr.unwrap_or(Ipv4Addr::LOCALHOST.into()), port()), c.secret);
         let qr = qrcode::QrCode::new(&url).map(|q| q.render::<qrcode::render::svg::Color>().min_dimensions(240, 240).build()).unwrap_or_default();
         json!({"digits": c.digits, "url": url, "qr": qr, "expires": c.expires})
     });
@@ -479,7 +483,7 @@ async fn page(method: Method, uri: Uri) -> Response {
             (header::CACHE_CONTROL, cache.into()),
             (
                 header::CONTENT_SECURITY_POLICY,
-                format!("default-src 'self'; connect-src 'self' http://*:{PORT} ws://*:{PORT}; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"),
+                format!("default-src 'self'; connect-src 'self' http://*:{0} ws://*:{0}; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'", port()),
             ),
         ],
         file.data,
@@ -508,9 +512,9 @@ pub fn router(host: Arc<Host>) -> Router {
 
 /// Serves until dropped. Tailscale may start later, stop, or change address,
 /// so its listeners follow it; loopback always works for setup.
-pub async fn serve(host: Arc<Host>, port: u16) -> Result<()> {
+pub async fn serve(host: Arc<Host>) -> Result<()> {
     let app = router(host.clone()).into_make_service_with_connect_info::<SocketAddr>();
-    let local = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
+    let local = TcpListener::bind((Ipv4Addr::LOCALHOST, port())).await?;
     let mut tasks = tokio::task::JoinSet::new();
     tasks.spawn(axum::serve(local, app.clone()).into_future());
     let mut bound: HashMap<IpAddr, tokio::task::AbortHandle> = HashMap::new();
@@ -529,7 +533,7 @@ pub async fn serve(host: Arc<Host>, port: u16) -> Result<()> {
             if bound.contains_key(&ip) {
                 continue;
             }
-            match TcpListener::bind((ip, port)).await {
+            match TcpListener::bind((ip, port())).await {
                 Ok(l) => {
                     bound.insert(ip, tasks.spawn(axum::serve(l, app.clone()).into_future()));
                 }

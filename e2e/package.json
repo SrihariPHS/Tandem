@@ -1,0 +1,1 @@
+{ "name": "tandem-tests", "private": true, "type": "module", "scripts": { "test": "node --test --test-timeout=30000 --test-reporter=spec e2e.test.mjs", "bench": "node bench.mjs" }, "dependencies": { "playwright-core": "^1.0.0" } }

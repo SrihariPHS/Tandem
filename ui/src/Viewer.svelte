@@ -77,8 +77,9 @@
     stale = true;
   }
 
+  // Untracked: reacting to the connection's own state would start the picture twice.
   $effect(() => {
-    connection.watch(untrack(quality));
+    untrack(() => connection.watch(quality()));
     return () => connection.unwatch();
   });
   $effect(() => {

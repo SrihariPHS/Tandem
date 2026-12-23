@@ -1,0 +1,180 @@
+import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { after, before, beforeEach, test } from "node:test";
+import { ALL, BASE, PORT, browser, Host, live, phone, post, sleep } from "./harness.mjs";
+
+let host, b;
+before(async () => { b = await browser(process.env.VIEWER); });
+after(async () => { await b?.close(); await host?.destroy(); });
+beforeEach(async () => { await host?.destroy(); host = await new Host().start(); });
+
+async function connected(permissions = ALL) {
+  const p = await phone(b);
+  await p.goto(`${BASE}/#${(await host.code(permissions)).url.split("#")[1]}`);
+  if (permissions.view) await live(p);
+  return p;
+}
+const socket = async (token) => {
+  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/api/session`);
+  const got = [];
+  ws.addEventListener("message", (e) => typeof e.data === "string" && got.push(JSON.parse(e.data)));
+  const closed = new Promise((r) => ws.addEventListener("close", (e) => r(e)));
+  await new Promise((r) => ws.addEventListener("open", r));
+  ws.send(JSON.stringify({ token }));
+  return { ws, got, closed, say: (m) => ws.send(JSON.stringify(m)), until: async (f) => { for (let i = 0; i < 100; i++) { const m = got.find(f); if (m) return m; await sleep(30); } throw new Error("never arrived: " + JSON.stringify(got)); } };
+};
+
+test("scan the code, see the screen, and the computer shows who is watching", async () => {
+  const p = await connected();
+  assert.equal((await host.state()).sessions[0].viewing, true);
+  assert.equal(new URL(p.url()).hash, "", "the secret must leave the address bar");
+  assert.deepEqual(p.errors, []);
+});
+
+test("a stranger gets nothing without pairing", async () => {
+  assert.equal((await fetch(BASE + "/api/devices")).status, 401);
+  assert.equal((await post("/api/files?name=x", {}, { authorization: "Bearer nope" })).status, 401);
+  assert.equal((await fetch(BASE + "/api/admin/state")).status, 403);
+  const s = await socket("nope");
+  assert.equal((await s.closed).code, 4003);
+  assert.deepEqual(s.got, []);
+});
+
+test("a device's own token cannot change settings", async () => {
+  const token = await host.pairToken();
+  const r = await post("/api/admin/do", { do: "enable", on: false }, { authorization: `Bearer ${token}` });
+  assert.equal(r.status, 403);
+});
+
+test("wrong codes run out", async () => {
+  const { digits } = await host.code();
+  for (let i = 0; i < 5; i++) assert.equal((await post("/api/pair", { code: "000000x" })).status, 403);
+  assert.equal((await post("/api/pair", { code: digits })).status, 403);
+});
+
+test("removing a device cuts it off mid-session", async () => {
+  const p = await connected();
+  const device = (await host.state()).devices[0];
+  await host.act({ do: "revoke", device: device.id });
+  await p.getByText("no longer allowed").waitFor({ timeout: 3000 });
+  assert.equal((await host.state()).sessions.length, 0);
+  await p.reload();
+  await p.getByRole("button", { name: "Ask to connect" }).waitFor();
+});
+
+test("disconnect now ends the picture, and switching off keeps everyone out", async () => {
+  const p = await connected();
+  await host.act({ do: "disconnect", session: null });
+  await p.getByText("The computer ended this session").waitFor({ timeout: 3000 });
+  await host.act({ do: "enable", on: false });
+  await p.getByRole("button", { name: "Connect again" }).click();
+  await p.getByText("switched off on that computer").waitFor({ timeout: 5000 });
+});
+
+test("each permission is enforced by the computer, not the page", async () => {
+  const s = await socket(await host.pairToken({ view: false, control: false, commands: false, clipboard: false, files: false }));
+  await s.until((m) => m.t === "state");
+  for (const m of [{ t: "view", sdp: "v=0" }, { t: "termOpen", cols: 80, rows: 24 }, { t: "clipGet" }, { t: "clipSet", text: "x" }]) {
+    s.got.length = 0;
+    s.say(m);
+    assert.match((await s.until((e) => e.t === "error")).message, /not allowed/);
+  }
+  s.ws.close();
+});
+
+test("taking viewing away stops the picture without ending the session", async () => {
+  const p = await connected();
+  const d = (await host.state()).devices[0];
+  await host.permit(d.id, { ...ALL, view: false });
+  await p.getByText("Viewing is off").waitFor({ timeout: 3000 });
+  assert.equal((await host.state()).sessions[0].viewing, false);
+  await host.permit(d.id, ALL);
+  await live(p);
+});
+
+test("commands keep running through a lost connection and replay on return", { skip: process.platform === "win32" }, async () => {
+  const token = await host.pairToken();
+  const one = await socket(token);
+  one.ws.binaryType = "arraybuffer";
+  await one.until((m) => m.t === "state");
+  one.say({ t: "termOpen", cols: 80, rows: 24 });
+  const { id } = await one.until((m) => m.t === "termOpen");
+  const frame = (t) => Uint8Array.from([1, 0, 0, 0, id, ...Buffer.from(t)]);
+  one.ws.send(frame("sleep 1; echo still-$((40+2))\n"));
+  await sleep(300);
+  one.ws.close();
+  await sleep(1500);
+  const two = await socket(token);
+  two.ws.binaryType = "arraybuffer";
+  let text = "";
+  two.ws.addEventListener("message", (e) => typeof e.data !== "string" && (text += Buffer.from(e.data).subarray(5)));
+  assert.equal((await two.until((m) => m.t === "state")).terminals[0].id, id);
+  two.say({ t: "termAttach", id, cols: 80, rows: 24 });
+  for (let i = 0; i < 60 && !text.includes("still-42"); i++) await sleep(50);
+  assert.match(text, /still-42/);
+  // Another device must not see it.
+  const other = await socket(await host.pairToken());
+  assert.deepEqual((await other.until((m) => m.t === "state")).terminals, []);
+  other.say({ t: "termAttach", id, cols: 80, rows: 24 });
+  await other.until((m) => m.t === "termExit");
+  two.ws.close(); other.ws.close();
+});
+
+test("the phone comes back by itself when the computer restarts", async () => {
+  const p = await connected();
+  await host.stop("SIGKILL");
+  await p.getByText("Reconnecting").waitFor({ timeout: 6000 });
+  await host.start();
+  const t = Date.now();
+  await live(p, 20000);
+  console.log(`# back ${Date.now() - t} ms after the computer did`);
+});
+
+test("hiding the page stops the video and returning restores it", async () => {
+  const p = await connected();
+  const hide = (h) => p.evaluate((h) => {
+    Object.defineProperty(document, "hidden", { value: h, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, h);
+  await hide(true);
+  for (let i = 0; i < 40 && (await host.state()).sessions[0]?.viewing; i++) await sleep(50);
+  assert.equal((await host.state()).sessions[0].viewing, false);
+  await hide(false);
+  await live(p);
+});
+
+test("switching display changes the picture in place", async () => {
+  const p = await connected();
+  await p.getByRole("button", { name: "Devices" }).click();
+  await p.getByRole("button", { name: "Display 2" }).or(p.getByRole("button", { name: "Test 2" })).click();
+  await sleep(700);
+  await live(p);
+  assert.equal(await p.evaluate(() => window.pcs.length), 1, "no renegotiation");
+});
+
+test("files arrive whole, never overwrite, and leave nothing behind when cut", async () => {
+  const token = await host.pairToken();
+  const send = (body, opts = {}) => fetch(BASE + "/api/files?name=" + encodeURIComponent("../note.txt"), { method: "POST", headers: { authorization: `Bearer ${token}` }, body, ...opts });
+  assert.equal((await (await send("one")).json()).saved, "note.txt");
+  assert.equal((await (await send("two")).json()).saved, "note (2).txt");
+  const dir = join(host.dir, "files");
+  assert.equal(readFileSync(join(dir, "note.txt"), "utf8"), "one");
+  const cut = new AbortController();
+  const slow = new ReadableStream({ async pull(c) { if (cut.signal.aborted) return c.close(); c.enqueue(new Uint8Array(65536)); await sleep(20); } });
+  const going = send(slow, { duplex: "half", signal: cut.signal }).catch(() => {});
+  await sleep(300);
+  cut.abort();
+  await going;
+  await sleep(300);
+  assert.deepEqual(readdirSync(dir).sort(), ["note (2).txt", "note.txt"]);
+});
+
+test("damaged settings are reported and left alone", async () => {
+  await host.stop();
+  const file = join(host.dir, "tandem.json");
+  writeFileSync(file, "{broken");
+  await assert.rejects(new Host().start.call(Object.assign(Object.create(Host.prototype), { dir: host.dir })), /damaged/);
+  assert.equal(readFileSync(file, "utf8"), "{broken");
+  assert.ok(existsSync(file));
+});
