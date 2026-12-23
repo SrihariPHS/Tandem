@@ -74,7 +74,7 @@ jobs:
           case "$RUNNER_OS" in
             Linux) sudo ip link add tandem0 type dummy && sudo ip addr add 100.64.0.1/32 dev tandem0 && sudo ip link set tandem0 up ;;
             macOS) sudo ifconfig feth0 create && sudo ifconfig feth0 inet 100.64.0.1 netmask 255.255.255.255 up ;;
-            Windows) powershell -Command "\$i=(Get-NetAdapter | ? Status -eq Up | select -First 1).ifIndex; New-NetIPAddress -InterfaceIndex \$i -IPAddress 100.64.0.1 -PrefixLength 32 -SkipAsSource \$true" ;;
+            Windows) netsh interface ipv4 add address name="Loopback Pseudo-Interface 1" address=100.64.0.1 mask=255.255.255.255 && sleep 3 && netsh interface ipv4 show addresses ;;
           esac
       - run: npm ci
         working-directory: e2e
