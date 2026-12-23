@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Computers are reached inside Tailscale's encrypted network, by address, where certificates do not exist. The page's own policy limits it to Tandem's port. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

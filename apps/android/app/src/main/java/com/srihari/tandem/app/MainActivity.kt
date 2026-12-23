@@ -1,0 +1,159 @@
+package com.srihari.tandem.app
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.graphics.Color
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.view.HapticFeedbackConstants
+import android.view.WindowManager
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.WebViewAssetLoader
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import org.json.JSONObject
+
+/**
+ * Shows Tandem's interface from files inside the app. The page talks straight to
+ * your computers; this shell only adds what a web page cannot do.
+ */
+class MainActivity : Activity() {
+    private lateinit var web: WebView
+    private var chosen: ValueCallback<Array<Uri>>? = null
+
+    /** A network change is noticed at once instead of after a timeout. */
+    private val network = object : ConnectivityManager.NetworkCallback() {
+        private var first = true
+        override fun onAvailable(network: Network) {
+            if (!first) runOnUiThread { web.evaluateJavascript("dispatchEvent(new Event('online'))", null) }
+            first = false
+        }
+    }
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
+        show(state)
+        getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(network)
+        if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(0) { back() }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled") // Only our own bundled page is ever loaded.
+    private fun show(state: Bundle?) {
+        web = WebView(this)
+        web.setBackgroundColor(Color.rgb(16, 18, 20))
+        web.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            allowFileAccess = false
+            allowContentAccess = false
+            // The page is https; computers on Tailscale have no certificates.
+            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+        }
+        val assets = WebViewAssetLoader.AssetsPathHandler(this)
+        val files = WebViewAssetLoader.Builder().setDomain(HOST).addPathHandler("/") { assets.handle("web/" + it.ifEmpty { "index.html" }) }.build()
+        web.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                files.shouldInterceptRequest(request.url)?.apply { responseHeaders = mapOf("Content-Security-Policy" to POLICY) }
+
+            /** The app never becomes a browser: anything else opens outside. */
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (request.url.host == HOST) return false
+                if (request.url.scheme == "https" && request.hasGesture()) runCatching { startActivity(Intent(Intent.ACTION_VIEW, request.url)) }
+                return true
+            }
+
+            /** Android may reclaim the page's memory; bring it straight back. */
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                web.destroy()
+                show(null)
+                return true
+            }
+        }
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(view: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                chosen?.onReceiveValue(null)
+                chosen = callback
+                @Suppress("DEPRECATION") // The replacement needs a much larger library.
+                runCatching { startActivityForResult(params.createIntent(), FILES) }.onFailure { chosen?.onReceiveValue(null); chosen = null }
+                return true
+            }
+        }
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            WebViewCompat.addWebMessageListener(web, "TandemShell", setOf("https://$HOST")) { _, message, _, main, reply ->
+                if (main) message.data?.let { handle(JSONObject(it), reply) }
+            }
+        }
+        setContentView(web)
+        if (state == null || web.restoreState(state) == null) web.loadUrl("https://$HOST/index.html")
+    }
+
+    private fun handle(ask: JSONObject, reply: JavaScriptReplyProxy) {
+        when (ask.optString("do")) {
+            "scan" -> {
+                val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).enableAutoZoom().build()
+                GmsBarcodeScanning.getClient(this, options).startScan()
+                    .addOnSuccessListener { answer(reply, it.rawValue.orEmpty()) }
+                    .addOnCanceledListener { answer(reply, "") }
+                    .addOnFailureListener { answer(reply, "") }
+            }
+            "awake" -> if (ask.optBoolean("on")) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            "tap" -> web.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            "copy" -> getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Tandem", ask.optString("text")))
+        }
+    }
+
+    @SuppressLint("RequiresFeature") // Only called for a message that arrived this way.
+    private fun answer(reply: JavaScriptReplyProxy, text: String) = reply.postMessage(text)
+
+    @Deprecated("The replacement needs a much larger library.")
+    override fun onActivityResult(request: Int, result: Int, data: Intent?) {
+        if (request != FILES) return
+        chosen?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data))
+        chosen = null
+    }
+
+    private fun back() {
+        if (web.canGoBack()) web.goBack() else moveTaskToBack(true)
+    }
+
+    @Deprecated("Used before Android 13.")
+    @SuppressLint("GestureBackNavigation")
+    override fun onBackPressed() = back()
+
+    override fun onSaveInstanceState(out: Bundle) {
+        super.onSaveInstanceState(out)
+        web.saveState(out)
+    }
+
+    override fun onDestroy() {
+        getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(network)
+        web.destroy()
+        super.onDestroy()
+    }
+
+    private companion object {
+        /** ".invalid" can never be a real website. */
+        const val HOST = "app.tandem.invalid"
+        const val FILES = 1
+        const val POLICY = "default-src 'self'; connect-src http://*:48800 ws://*:48800; img-src 'self' data: blob:; media-src blob:; style-src 'self' 'unsafe-inline'; base-uri 'none'"
+    }
+}
