@@ -6,6 +6,7 @@
   import { connectionTo } from "./lib/connection.svelte";
   import { Gestures, layout, type Mode } from "./lib/gestures";
   import { eventsFor, press, terminalBytes, textChange } from "./lib/keys";
+  import { copyText, keepAwake, tap } from "./lib/native";
   import { paired } from "./lib/paired.svelte";
 
   let { id, onswitch, onhome }: { id: string; onswitch: (id: string) => void; onhome: () => void } = $props();
@@ -37,7 +38,7 @@
   let picture = $state<Picture>((localStorage.getItem("tandem.picture") as Picture) ?? "auto");
   let mode = $state<Mode>((localStorage.getItem("tandem.touch") as Mode) ?? "touch");
 
-  const gestures = new Gestures((e) => may?.control && connection.input(e), () => arrange(), () => navigator.vibrate?.(12));
+  const gestures = new Gestures((e) => may?.control && connection.input(e), () => arrange(), tap);
   gestures.mode = untrack(() => mode);
 
   /** Asks for exactly the detail this screen can show at this zoom, no more. */
@@ -81,6 +82,10 @@
   $effect(() => {
     untrack(() => connection.watch(quality()));
     return () => connection.unwatch();
+  });
+  $effect(() => {
+    keepAwake(connection.status === "ready");
+    return () => keepAwake(false);
   });
   $effect(() => {
     const s = connection.stream;
@@ -221,8 +226,7 @@
   }
   function copyHere() {
     const area = document.querySelector<HTMLTextAreaElement>("#clip")!;
-    area.select();
-    if (document.execCommand("copy")) toast = "Copied to this device.";
+    if (copyText(clipText, area)) toast = "Copied to this device.";
   }
   $effect(() => { if (connection.clip !== undefined) clipText = connection.clip; });
 

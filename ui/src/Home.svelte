@@ -3,10 +3,11 @@
   import Sheet from "./Sheet.svelte";
   import { listDevices } from "./lib/api";
   import { forget } from "./lib/connection.svelte";
+  import { inApp, parseCode, scan } from "./lib/native";
   import { paired } from "./lib/paired.svelte";
   import type { Listed, Paired } from "./lib/types";
 
-  let { onopen, onpair }: { onopen: (id: string) => void; onpair: (addr: string) => void } = $props();
+  let { onopen, onpair }: { onopen: (id: string) => void; onpair: (addr: string, code?: string) => void } = $props();
 
   let listed = $state<Listed[]>();
   let looking = $state(true);
@@ -22,6 +23,15 @@
     looking = false;
   }
   $effect(() => { look(); });
+
+  let unread = $state(false);
+  async function scanCode() {
+    const text = await scan();
+    if (!text) return;
+    const found = parseCode(text);
+    unread = !found;
+    if (found) onpair(found.addr, found.code);
+  }
 
   const status = (p: Paired) => {
     if (!listed) return looking ? "" : "Can’t tell if it’s awake";
@@ -77,9 +87,11 @@
   {/if}
 
   <footer>
-    <button class="button quiet" onclick={() => (adding = true)}>Add a device</button>
+    <button class={["button", { quiet: paired.list.length > 0 }]} onclick={() => (inApp ? scanCode() : (adding = true))}>{inApp ? "Scan a code" : "Add a device"}</button>
     {#if paired.list.length}<button class="link" onclick={() => (editing = !editing)}>{editing ? "Done" : "Edit list"}</button>{/if}
   </footer>
+  {#if inApp}<button class="link" onclick={() => (adding = true)}>Add without scanning</button>{/if}
+  {#if unread}<p class="bad" role="alert">That code isn’t from Tandem. Look for the one under “Add a device” on your computer.</p>{/if}
 </main>
 
 {#if adding}

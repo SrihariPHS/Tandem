@@ -1,0 +1,44 @@
+/**
+ * What the phone apps add to the page. In a browser every call quietly does
+ * nothing, or uses the browser's own version.
+ */
+type Ask = { do: "scan" } | { do: "awake"; on: boolean } | { do: "tap" } | { do: "copy"; text: string };
+
+const ios = (window as any).webkit?.messageHandlers?.tandem as { postMessage(m: Ask): Promise<unknown> } | undefined;
+const android = (window as any).TandemShell as { postMessage(m: string): void; onmessage: ((e: MessageEvent) => void) | null } | undefined;
+
+let answer: ((v: string | null) => void) | undefined;
+if (android) android.onmessage = (e) => { answer?.(e.data || null); answer = undefined; };
+
+export const inApp = !!(ios || android);
+
+const tell = (m: Ask) => {
+  if (ios) ios.postMessage(m).catch(() => {});
+  else android?.postMessage(JSON.stringify(m));
+};
+
+export const keepAwake = (on: boolean) => tell({ do: "awake", on });
+export const tap = () => (inApp ? tell({ do: "tap" }) : navigator.vibrate?.(12));
+
+export async function scan(): Promise<string | null> {
+  if (ios) return ((await ios.postMessage({ do: "scan" }).catch(() => null)) as string | null) ?? null;
+  if (!android) return null;
+  return new Promise((r) => { answer = r; tell({ do: "scan" }); });
+}
+
+/** Reads "http://computer:48800/#pair=secret" from a scanned code. */
+export function parseCode(text: string): { addr: string; code: string } | undefined {
+  try {
+    const url = new URL(text);
+    const code = new URLSearchParams(url.hash.slice(1)).get("pair");
+    if (url.protocol === "http:" && url.port === "48800" && code) return { addr: url.hostname.replace(/^\[|\]$/g, ""), code };
+  } catch {}
+  return undefined;
+}
+
+/** Copies on plain-http pages too, where the modern clipboard is unavailable. */
+export function copyText(text: string, from: HTMLTextAreaElement): boolean {
+  if (inApp) { tell({ do: "copy", text }); return true; }
+  from.select();
+  return document.execCommand("copy");
+}

@@ -3,7 +3,7 @@
 
 use crate::{
     Host, input,
-    pairing::{Outcome, Refusal},
+    pairing::{Gone, Outcome, Refusal},
     screen, session,
     store::{Permissions, clean_name, same},
     tailnet::{self, Identity, is_tailnet},
@@ -244,7 +244,7 @@ async fn pair_wait(State(host): State<Arc<Host>>, Extension(caller): Extension<C
         match host.pairing.collect(&body.ticket, &node) {
             Ok(Some(Outcome::Allowed { grant, token })) => return Ok(paired(&host, grant, token)),
             Ok(Some(Outcome::Denied)) => return Ok(Json(json!({"status": "denied"}))),
-            Err(()) => return Ok(Json(json!({"status": "expired"}))),
+            Err(Gone) => return Ok(Json(json!({"status": "expired"}))),
             Ok(None) => {}
         }
         if tokio::time::timeout_at(deadline, changes.changed()).await.is_err() {

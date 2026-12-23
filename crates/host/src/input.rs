@@ -3,7 +3,7 @@
 //! dropped connection can never leave a key or button stuck down.
 
 use crate::screen::Display;
-use enigo::{Axis, Button, Coordinate, Direction, Enigo, Keyboard, Mouse, Settings};
+use enigo::{Axis, Button, Direction, Enigo, Keyboard, Mouse, Settings};
 use keycode::{KeyMap, KeyMapping, KeyMappingCode};
 use serde::Deserialize;
 use std::{
@@ -95,7 +95,7 @@ fn drive(rx: mpsc::Receiver<Command>) {
 
 #[cfg(not(windows))]
 fn move_to(e: &mut Enigo, x: i32, y: i32) -> enigo::InputResult<()> {
-    e.move_mouse(x, y, Coordinate::Abs)
+    e.move_mouse(x, y, enigo::Coordinate::Abs)
 }
 
 /// enigo maps absolute positions onto the main monitor only.

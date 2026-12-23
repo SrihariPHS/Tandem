@@ -38,5 +38,5 @@
     <Viewer id={screen.id} onswitch={view} onhome={() => (screen = { at: "home" })} />
   {/key}
 {:else}
-  <Home onopen={(id) => go({ at: "view", id })} onpair={(addr) => go({ at: "pair", addr })} />
+  <Home onopen={(id) => go({ at: "view", id })} onpair={(addr, code) => go({ at: "pair", addr, ...(code ? { code } : {}) })} />
 {/if}

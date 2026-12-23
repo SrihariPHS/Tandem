@@ -44,6 +44,10 @@ pub enum Outcome {
     Denied,
 }
 
+/// The request expired, was answered already, or never existed.
+#[derive(Debug, PartialEq)]
+pub struct Gone;
+
 #[derive(Debug, PartialEq)]
 pub enum Refusal {
     Busy,
@@ -138,15 +142,15 @@ impl Pairing {
         }
     }
 
-    /// `Ok(None)` while undecided, `Err` once the ticket means nothing. An
+    /// `Ok(None)` while undecided, [`Gone`] once the ticket means nothing. An
     /// answer is handed over once, and only to the node that asked.
-    pub fn collect(&self, ticket: &str, node: &str) -> Result<Option<Outcome>, ()> {
+    pub fn collect(&self, ticket: &str, node: &str) -> Result<Option<Outcome>, Gone> {
         let mut state = self.0.lock();
         let i = state
             .requests
             .iter()
             .position(|r| same(&r.ticket, ticket) && r.node == node && r.expires > now())
-            .ok_or(())?;
+            .ok_or(Gone)?;
         if state.requests[i].outcome.is_none() {
             return Ok(None);
         }
@@ -187,9 +191,9 @@ mod tests {
         let id = p.waiting()[0].id.clone();
         let yes = Outcome::Allowed { grant: "g".into(), token: "t".into() };
         p.answer(&id, yes.clone());
-        assert_eq!(p.collect(&ticket, "node-b"), Err(()));
+        assert_eq!(p.collect(&ticket, "node-b"), Err(Gone));
         assert_eq!(p.collect(&ticket, "node-a"), Ok(Some(yes)));
-        assert_eq!(p.collect(&ticket, "node-a"), Err(()));
+        assert_eq!(p.collect(&ticket, "node-a"), Err(Gone));
     }
 
     #[test]
