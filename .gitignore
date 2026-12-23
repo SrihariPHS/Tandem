@@ -11,3 +11,6 @@ google-services.json
 *.log
 build/
 .kotlin/
+target/
+node_modules/
+ui/dist/

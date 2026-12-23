@@ -1,0 +1,550 @@
+//! One connected device. A WebSocket carries setup, clipboard and terminals;
+//! WebRTC carries the picture and input. Every action is checked against the
+//! device's live permissions, so a change applies to a session already open.
+
+use crate::{
+    Host,
+    input::{Event, Hands},
+    screen::{self, Display, Limits, Pump},
+    store::Permissions,
+    terminal::{Output, Terminal},
+};
+use anyhow::{Context, Result};
+use axum::extract::ws::{CloseFrame, Message, WebSocket};
+use futures_util::{SinkExt, StreamExt};
+use libwebrtc::{
+    data_channel::DataChannel,
+    ice_candidate::IceCandidate,
+    peer_connection::{AnswerOptions, PeerConnection, PeerConnectionState},
+    peer_connection_factory::{PeerConnectionFactory, RtcConfiguration, native::PeerConnectionFactoryExt},
+    session_description::{SdpType, SessionDescription},
+    video_source::{VideoResolution, native::NativeVideoSource},
+    MediaType,
+};
+use parking_lot::{Mutex, RwLock};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::{
+    collections::HashMap,
+    net::IpAddr,
+    sync::{Arc, Weak},
+    time::Duration,
+};
+use tokio::sync::mpsc;
+use tokio_util::task::AbortOnDropHandle;
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "t", rename_all = "camelCase", rename_all_fields = "camelCase")]
+enum ClientMessage {
+    /// Starts or restarts the picture. The viewer always makes the offer.
+    View { sdp: String, display: Option<u32>, max_edge: Option<u32>, fps: Option<u32> },
+    Ice { candidate: String, mid: String, line: i32 },
+    /// The picture is hidden, so stop all capture and encoding.
+    Hide,
+    Display { id: u32 },
+    Quality { max_edge: u32, fps: u32, kbps: Option<u32> },
+    TermOpen { cols: u16, rows: u16 },
+    TermAttach { id: u32, cols: u16, rows: u16 },
+    TermDetach { id: u32 },
+    TermSize { id: u32, cols: u16, rows: u16 },
+    TermClose { id: u32 },
+    ClipSet { text: String },
+    ClipGet,
+    Ping { n: f64 },
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionInfo {
+    pub id: String,
+    pub grant: String,
+    pub name: String,
+    pub since: u64,
+    pub viewing: bool,
+}
+
+pub struct Session {
+    pub info: Mutex<SessionInfo>,
+    pub stop: tokio_util::sync::CancellationToken,
+}
+
+const MAX_CLIPBOARD: usize = 1 << 20;
+const TERMINAL_FRAME: u8 = 1;
+
+fn factory() -> Arc<PeerConnectionFactory> {
+    // Kept only while someone is watching: its threads cost memory when idle.
+    static SHARED: Mutex<Weak<PeerConnectionFactory>> = Mutex::new(Weak::new());
+    let mut shared = SHARED.lock();
+    shared.upgrade().unwrap_or_else(|| {
+        let f = Arc::new(PeerConnectionFactory::with_zero_playout_delay());
+        *shared = Arc::downgrade(&f);
+        f
+    })
+}
+
+struct View {
+    pc: PeerConnection,
+    capture: Mutex<Option<screen::Capture>>,
+    pump: Arc<Pump>,
+    limits: Mutex<Limits>,
+    display: Arc<RwLock<Display>>,
+    _pump_task: AbortOnDropHandle<()>,
+    _factory: Arc<PeerConnectionFactory>,
+}
+
+impl Drop for View {
+    fn drop(&mut self) {
+        self.capture.lock().take();
+        self.pc.close();
+    }
+}
+
+enum Outgoing {
+    Text(String),
+    Terminal(u32, Vec<u8>),
+}
+
+struct Runner {
+    host: Arc<Host>,
+    session: Arc<Session>,
+    grant: String,
+    permissions: Arc<RwLock<Permissions>>,
+    out: mpsc::Sender<Outgoing>,
+    view: Option<View>,
+    attached: HashMap<u32, AbortOnDropHandle<()>>,
+    loopback: bool,
+}
+
+/// The address in an ICE candidate line, if it is a plain IP.
+fn candidate_ip(candidate: &str) -> Option<IpAddr> {
+    candidate.split_whitespace().nth(4)?.parse().ok()
+}
+
+fn reachable(candidate: &str, loopback: bool) -> bool {
+    candidate_ip(candidate).is_some_and(|ip| crate::tailnet::is_tailnet(ip) || (loopback && ip.is_loopback()))
+}
+
+/// Removes every address outside the tailnet from a description.
+fn scrub(sdp: &str, loopback: bool) -> String {
+    sdp.split_inclusive('\n')
+        .filter(|line| line.strip_prefix("a=candidate:").is_none_or(|c| reachable(c, loopback)))
+        .collect()
+}
+
+impl Runner {
+    fn say(&self, value: serde_json::Value) {
+        // A viewer too slow to take control messages is dropped, not buffered for.
+        if self.out.try_send(Outgoing::Text(value.to_string())).is_err() {
+            self.session.stop.cancel();
+        }
+    }
+
+    fn may(&self, pick: impl Fn(&Permissions) -> bool) -> bool {
+        pick(&self.permissions.read())
+    }
+
+    fn state(&self) {
+        let p = *self.permissions.read();
+        self.say(json!({
+            "t": "state",
+            "permissions": p,
+            "displays": if p.view { screen::displays() } else { vec![] },
+            "terminals": if p.commands { self.host.terminals.list(&self.grant) } else { vec![] },
+            "screenAllowed": screen::allowed(),
+            "inputAllowed": crate::input::allowed(),
+        }));
+    }
+
+    fn set_viewing(&self, on: bool) {
+        self.session.info.lock().viewing = on;
+        self.host.touch();
+    }
+
+    fn hide(&mut self) {
+        if self.view.take().is_some() {
+            self.set_viewing(false);
+        }
+    }
+
+    async fn show(&mut self, sdp: String, display: Option<u32>, max_edge: u32, fps: u32) -> Result<()> {
+        // ICE restart on a live view keeps the capture and the picture.
+        if let Some(view) = &self.view
+            && view.pc.connection_state() != PeerConnectionState::Closed
+            && view.pc.current_remote_description().is_some_and(|d| fingerprint(&d.to_string()) == fingerprint(&sdp))
+        {
+            let answer = answer(&view.pc, &sdp, self.loopback).await?;
+            self.say(json!({"t": "answer", "sdp": answer}));
+            return Ok(());
+        }
+        self.hide();
+        if !screen::allowed() {
+            anyhow::bail!("Screen recording is switched off for Tandem on this computer.");
+        }
+        let displays = screen::displays();
+        let chosen = display
+            .and_then(|id| displays.iter().find(|d| d.id == id))
+            .or_else(|| displays.iter().find(|d| d.primary))
+            .or(displays.first())
+            .context("This computer has no display to show.")?
+            .clone();
+        let limits = Limits { max_edge: max_edge.clamp(320, 7680), fps: fps.clamp(5, 120) };
+
+        let (w, h) = limits.fit(chosen.width, chosen.height);
+        let source = NativeVideoSource::new(VideoResolution { width: w, height: h }, true);
+        let pump = Pump::new(source.clone());
+        let pump_task = AbortOnDropHandle::new(tokio::spawn(pump.clone().run()));
+
+        // Starting capture and negotiating take similar time, so do both at once.
+        let capture = {
+            let (pump, id) = (pump.clone(), chosen.id);
+            tokio::task::spawn_blocking(move || screen::start(id, limits, pump))
+        };
+
+        let factory = factory();
+        let pc = factory.create_peer_connection(RtcConfiguration::default())?;
+        let display = Arc::new(RwLock::new(chosen.clone()));
+        self.wire(&pc, display.clone());
+        let track = factory.create_video_track("screen", source);
+        pc.add_track(track.into(), &["tandem"])?;
+        prefer_h264(&pc, &factory);
+        let sdp = answer(&pc, &sdp, self.loopback).await?;
+        self.say(json!({"t": "answer", "sdp": sdp, "display": chosen.id}));
+        self.view = Some(View {
+            pc,
+            capture: Mutex::new(None),
+            pump,
+            limits: Mutex::new(limits),
+            display,
+            _pump_task: pump_task,
+            _factory: factory,
+        });
+        self.set_viewing(true);
+        match capture.await? {
+            Ok(c) => {
+                if let Some(v) = &self.view {
+                    *v.capture.lock() = Some(c);
+                }
+                Ok(())
+            }
+            Err(e) => {
+                self.hide();
+                Err(e)
+            }
+        }
+    }
+
+    fn wire(&self, pc: &PeerConnection, display: Arc<RwLock<Display>>) {
+        let (out, loopback) = (self.out.clone(), self.loopback);
+        pc.on_ice_candidate(Some(Box::new(move |c| {
+            if reachable(&c.candidate(), loopback) {
+                let m = json!({"t": "ice", "candidate": c.candidate(), "mid": c.sdp_mid(), "line": c.sdp_mline_index()});
+                let _ = out.try_send(Outgoing::Text(m.to_string()));
+            }
+        })));
+        let hands = Arc::new(Mutex::new(Hands::default()));
+        let permissions = self.permissions.clone();
+        let stop = self.session.stop.clone();
+        // Channels must be held or they close.
+        let channels: Mutex<Vec<DataChannel>> = Mutex::default();
+        pc.on_data_channel(Some(Box::new(move |channel| {
+            let (hands, permissions, display, stop) = (hands.clone(), permissions.clone(), display.clone(), stop.clone());
+            let mut newest = 0u64;
+            channel.on_message(Some(Box::new(move |m| {
+                #[derive(Deserialize)]
+                struct Envelope {
+                    /// Orders pointer moves, which may arrive late or not at all.
+                    #[serde(default)]
+                    n: u64,
+                    #[serde(flatten)]
+                    event: Event,
+                }
+                if stop.is_cancelled() || !permissions.read().control {
+                    hands.lock().release_all();
+                    return;
+                }
+                let Ok(e) = serde_json::from_slice::<Envelope>(m.data) else { return };
+                if e.n != 0 {
+                    if e.n <= newest {
+                        return;
+                    }
+                    newest = e.n;
+                }
+                let display = display.read().clone();
+                hands.lock().apply(e.event, &display);
+            })));
+            channels.lock().push(channel);
+        })));
+    }
+
+    fn attach(&mut self, terminal: Arc<Terminal>) {
+        let (out, id) = (self.out.clone(), terminal.id);
+        let task = tokio::spawn(async move {
+            let (mut history, mut live) = terminal.attach();
+            loop {
+                // An empty frame tells the viewer to clear before a replay.
+                if out.send(Outgoing::Terminal(id, vec![])).await.is_err() || out.send(Outgoing::Terminal(id, history)).await.is_err() {
+                    return;
+                }
+                loop {
+                    match live.recv().await {
+                        Ok(Output::Data(d)) => {
+                            if out.send(Outgoing::Terminal(id, d.to_vec())).await.is_err() {
+                                return;
+                            }
+                        }
+                        Ok(Output::Exit) => {
+                            let _ = out.send(Outgoing::Text(json!({"t": "termExit", "id": id}).to_string())).await;
+                            return;
+                        }
+                        // Too much output for this connection: skip to the present.
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
+                        Err(_) => return,
+                    }
+                }
+                (history, live) = terminal.attach();
+            }
+        });
+        self.attached.insert(id, AbortOnDropHandle::new(task));
+    }
+
+    fn terminal(&self, id: u32) -> Option<Arc<Terminal>> {
+        self.may(|p| p.commands).then(|| self.host.terminals.get(&self.grant, id)).flatten()
+    }
+
+    async fn handle(&mut self, message: ClientMessage) -> Result<()> {
+        use ClientMessage::*;
+        let denied = |what: &str| anyhow::anyhow!("{what} is not allowed for this device. Change it in Tandem on the computer.");
+        match message {
+            View { sdp, display, max_edge, fps } => {
+                if !self.may(|p| p.view) {
+                    return Err(denied("Viewing"));
+                }
+                self.show(sdp, display, max_edge.unwrap_or(1920), fps.unwrap_or(60)).await?;
+            }
+            Ice { candidate, mid, line } => {
+                if let Some(v) = &self.view
+                    && reachable(&candidate, self.loopback)
+                    && let Ok(c) = IceCandidate::parse(&mid, line, &candidate)
+                {
+                    let _ = v.pc.add_ice_candidate(c).await;
+                }
+            }
+            Hide => self.hide(),
+            Display { id } => {
+                let next = screen::displays().into_iter().find(|d| d.id == id).context("That display is no longer connected")?;
+                if let Some(v) = &self.view {
+                    let (limits, pump) = (*v.limits.lock(), v.pump.clone());
+                    let capture = tokio::task::spawn_blocking(move || screen::start(id, limits, pump)).await??;
+                    *v.capture.lock() = Some(capture);
+                    *v.display.write() = next;
+                    self.say(json!({"t": "display", "id": id}));
+                }
+            }
+            Quality { max_edge, fps, kbps } => {
+                if let Some(v) = &self.view {
+                    let limits = Limits { max_edge: max_edge.clamp(320, 7680), fps: fps.clamp(5, 120) };
+                    *v.limits.lock() = limits;
+                    if let Some(c) = v.capture.lock().as_ref() {
+                        c.set_limits(limits);
+                    }
+                    for sender in v.pc.senders() {
+                        let mut p = sender.parameters();
+                        for e in &mut p.encodings {
+                            e.max_bitrate = Some(kbps.unwrap_or(20_000).clamp(100, 100_000) as u64 * 1000);
+                            e.max_framerate = Some(limits.fps as f64);
+                        }
+                        let _ = sender.set_parameters(p);
+                    }
+                }
+            }
+            TermOpen { cols, rows } => {
+                if !self.may(|p| p.commands) {
+                    return Err(denied("Running commands"));
+                }
+                let t = self.host.terminals.open(&self.grant, cols, rows)?;
+                self.say(json!({"t": "termOpen", "id": t.id}));
+                self.attach(t);
+            }
+            TermAttach { id, cols, rows } => match self.terminal(id) {
+                Some(t) => {
+                    t.resize(cols, rows);
+                    self.attach(t);
+                }
+                None => self.say(json!({"t": "termExit", "id": id})),
+            },
+            TermDetach { id } => {
+                self.attached.remove(&id);
+            }
+            TermSize { id, cols, rows } => {
+                if let Some(t) = self.terminal(id) {
+                    t.resize(cols, rows);
+                }
+            }
+            TermClose { id } => {
+                if let Some(t) = self.terminal(id) {
+                    t.kill();
+                }
+            }
+            ClipSet { text } => {
+                if !self.may(|p| p.clipboard) {
+                    return Err(denied("Clipboard sharing"));
+                }
+                if text.len() > MAX_CLIPBOARD {
+                    anyhow::bail!("That is too much text for the clipboard. Send it as a file.");
+                }
+                tokio::task::spawn_blocking(move || arboard::Clipboard::new()?.set_text(text)).await??;
+                self.say(json!({"t": "clipSaved"}));
+            }
+            ClipGet => {
+                if !self.may(|p| p.clipboard) {
+                    return Err(denied("Clipboard sharing"));
+                }
+                let text = tokio::task::spawn_blocking(|| arboard::Clipboard::new().and_then(|mut c| c.get_text())).await?.unwrap_or_default();
+                if text.len() > MAX_CLIPBOARD {
+                    anyhow::bail!("The clipboard holds too much text to send.");
+                }
+                self.say(json!({"t": "clip", "text": text}));
+            }
+            Ping { n } => self.say(json!({"t": "pong", "n": n})),
+        }
+        Ok(())
+    }
+
+    /// Someone changed what this device may do. Returns false when it may do nothing.
+    fn permissions_changed(&mut self) -> bool {
+        let Some(grant) = self.host.store.grant(&self.grant).filter(|_| self.host.store.enabled()) else { return false };
+        if *self.permissions.read() != grant.permissions {
+            *self.permissions.write() = grant.permissions;
+            if !grant.permissions.view {
+                self.hide();
+            }
+            if !grant.permissions.commands {
+                self.attached.clear();
+                self.host.terminals.kill_all(&self.grant);
+            }
+            self.state();
+        }
+        true
+    }
+}
+
+fn fingerprint(sdp: &str) -> Option<&str> {
+    sdp.lines().find_map(|l| l.strip_prefix("a=fingerprint:"))
+}
+
+async fn answer(pc: &PeerConnection, offer: &str, loopback: bool) -> Result<String> {
+    let offer = SessionDescription::parse(&scrub(offer, loopback), SdpType::Offer).context("The viewer sent an unreadable offer")?;
+    pc.set_remote_description(offer).await?;
+    let answer = pc.create_answer(AnswerOptions::default()).await?;
+    pc.set_local_description(answer.clone()).await?;
+    Ok(scrub(&answer.to_string(), loopback))
+}
+
+/// Every phone decodes H.264 in hardware, which is what saves its battery.
+fn prefer_h264(pc: &PeerConnection, factory: &PeerConnectionFactory) {
+    let mut codecs = factory.get_rtp_sender_capabilities(MediaType::Video).codecs;
+    codecs.sort_by_key(|c| !c.mime_type.eq_ignore_ascii_case("video/H264"));
+    for t in pc.transceivers() {
+        if let Err(e) = t.set_codec_preferences(codecs.clone()) {
+            tracing::debug!("codec order was not accepted: {e:?}");
+        }
+    }
+}
+
+/// Runs an authorised connection until either side ends it.
+pub async fn run(host: Arc<Host>, socket: WebSocket, grant: crate::store::Grant, loopback: bool) {
+    let (mut sink, mut stream) = socket.split();
+    let (out, mut outgoing) = mpsc::channel::<Outgoing>(256);
+    let session = Arc::new(Session {
+        info: Mutex::new(SessionInfo {
+            id: crate::store::random_hex(8),
+            grant: grant.id.clone(),
+            name: grant.name.clone(),
+            since: crate::store::now(),
+            viewing: false,
+        }),
+        stop: tokio_util::sync::CancellationToken::new(),
+    });
+    let mut changes = host.changes();
+    host.add_session(session.clone());
+    host.store.seen(&grant.id);
+
+    let writer = tokio::spawn(async move {
+        while let Some(m) = outgoing.recv().await {
+            let message = match m {
+                Outgoing::Text(t) => Message::Text(t.into()),
+                Outgoing::Terminal(id, data) => {
+                    let mut frame = Vec::with_capacity(5 + data.len());
+                    frame.push(TERMINAL_FRAME);
+                    frame.extend(id.to_be_bytes());
+                    frame.extend(data);
+                    Message::Binary(frame.into())
+                }
+            };
+            // A dead link must not hold the session open.
+            if !matches!(tokio::time::timeout(Duration::from_secs(15), sink.send(message)).await, Ok(Ok(()))) {
+                break;
+            }
+        }
+        sink
+    });
+
+    let mut runner = Runner {
+        host: host.clone(),
+        session: session.clone(),
+        grant: grant.id.clone(),
+        permissions: Arc::new(RwLock::new(grant.permissions)),
+        out,
+        view: None,
+        attached: HashMap::new(),
+        loopback,
+    };
+    runner.say(json!({"t": "hello", "id": host.store.id(), "name": host.store.name(), "os": std::env::consts::OS}));
+    runner.state();
+
+    let reason = loop {
+        tokio::select! {
+            _ = session.stop.cancelled() => break "stopped",
+            _ = changes.changed() => if !runner.permissions_changed() { break "revoked" },
+            // The viewer pings every 10 seconds while open; silence means it is gone.
+            message = tokio::time::timeout(Duration::from_secs(35), stream.next()) => match message {
+                Ok(Some(Ok(Message::Text(t)))) => match serde_json::from_str::<ClientMessage>(&t) {
+                    Ok(m) => if let Err(e) = runner.handle(m).await { runner.say(json!({"t": "error", "message": e.to_string()})) },
+                    Err(e) => tracing::debug!("ignored a message: {e}"),
+                },
+                Ok(Some(Ok(Message::Binary(b)))) => {
+                    if let [TERMINAL_FRAME, a, b1, c, d, data @ ..] = &b[..]
+                        && let Some(t) = runner.terminal(u32::from_be_bytes([*a, *b1, *c, *d]))
+                    {
+                        let _ = t.write(data);
+                    }
+                }
+                Ok(Some(Ok(Message::Close(_)))) | Ok(Some(Err(_))) | Ok(None) | Err(_) => break "",
+                Ok(Some(Ok(_))) => {}
+            },
+        }
+    };
+    session.stop.cancel();
+    host.remove_session(&session);
+    drop(runner); // Stops capture, releases held keys and closes the channel.
+    if let Ok(Ok(mut sink)) = tokio::time::timeout(Duration::from_secs(2), writer).await
+        && !reason.is_empty()
+    {
+        let _ = sink.send(Message::Close(Some(CloseFrame { code: 4001, reason: reason.into() }))).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_tailnet_addresses_are_offered_or_used() {
+        let sdp = "v=0\r\na=candidate:1 1 udp 1 192.168.1.4 50000 typ host\r\na=candidate:2 1 udp 1 100.64.0.9 50000 typ host\r\na=candidate:3 1 udp 1 127.0.0.1 5 typ host\r\na=mid:0\r\n";
+        let clean = scrub(sdp, false);
+        assert!(clean.contains("100.64.0.9") && clean.contains("a=mid:0"));
+        assert!(!clean.contains("192.168.1.4") && !clean.contains("127.0.0.1"));
+        assert!(scrub(sdp, true).contains("127.0.0.1"));
+        assert!(!reachable("candidate:1 1 udp 1 abc.local 5 typ host", false));
+    }
+}

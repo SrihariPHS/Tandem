@@ -1,0 +1,302 @@
+//! Mouse and keyboard. One thread owns the system connection; every session
+//! has a [`Hands`] that lets go of whatever it was holding when it ends, so a
+//! dropped connection can never leave a key or button stuck down.
+
+use crate::screen::Display;
+use enigo::{Axis, Button, Coordinate, Direction, Enigo, Keyboard, Mouse, Settings};
+use keycode::{KeyMap, KeyMapping, KeyMappingCode};
+use serde::Deserialize;
+use std::{
+    collections::HashSet,
+    sync::{OnceLock, mpsc},
+};
+
+/// Positions are fractions of the shared display, so the viewer never needs to
+/// know its real size or where it sits on the desk.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(tag = "k", rename_all = "lowercase")]
+pub enum Event {
+    Move { x: f64, y: f64 },
+    Down { b: u8, x: f64, y: f64 },
+    Up { b: u8, x: f64, y: f64 },
+    /// Pixels, positive moving content up, as in a browser wheel event.
+    Scroll { dx: f64, dy: f64 },
+    /// A physical key by its W3C code, for shortcuts and special keys.
+    Key { c: String, d: bool },
+    /// Finished text from the phone's own keyboard, in any language.
+    Text { s: String },
+}
+
+#[derive(Debug)]
+enum Command {
+    Move(i32, i32),
+    Button(Button, Direction),
+    Scroll(f64, f64),
+    Key(u16, Direction),
+    Text(String),
+}
+
+pub fn allowed() -> bool {
+    #[cfg(target_os = "macos")]
+    return unsafe { objc2_application_services::AXIsProcessTrusted() };
+    #[cfg(not(target_os = "macos"))]
+    true
+}
+
+/// Shows the system's own permission prompt, where there is one.
+pub fn ask() {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = Enigo::new(&Settings { open_prompt_to_get_permissions: true, ..settings() });
+    }
+}
+
+fn settings() -> Settings {
+    Settings { linux_delay: 0, open_prompt_to_get_permissions: false, ..Settings::default() }
+}
+
+fn sender() -> &'static mpsc::Sender<Command> {
+    static TX: OnceLock<mpsc::Sender<Command>> = OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = mpsc::channel();
+        std::thread::Builder::new().name("tandem-input".into()).spawn(move || drive(rx)).expect("starting the input thread");
+        tx
+    })
+}
+
+fn drive(rx: mpsc::Receiver<Command>) {
+    let mut enigo: Option<Enigo> = None;
+    let mut carry = (0.0f64, 0.0f64);
+    while let Ok(command) = rx.recv() {
+        if enigo.is_none() {
+            // Retried for each event: permission may be granted at any moment.
+            match Enigo::new(&settings()) {
+                Ok(e) => enigo = Some(e),
+                Err(e) => {
+                    tracing::debug!("input is unavailable: {e}");
+                    continue;
+                }
+            }
+        }
+        let Some(e) = enigo.as_mut() else { continue };
+        let result = match command {
+            Command::Move(x, y) => move_to(e, x, y),
+            Command::Button(b, d) => e.button(b, d),
+            Command::Scroll(dx, dy) => scroll(e, dx, dy, &mut carry),
+            Command::Key(code, d) => e.raw(code, d),
+            Command::Text(s) => e.text(&s),
+        };
+        if let Err(err) = result {
+            tracing::debug!("input failed: {err}");
+            enigo = None; // The display server may have restarted.
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn move_to(e: &mut Enigo, x: i32, y: i32) -> enigo::InputResult<()> {
+    e.move_mouse(x, y, Coordinate::Abs)
+}
+
+/// enigo maps absolute positions onto the main monitor only.
+#[cfg(windows)]
+fn move_to(_: &mut Enigo, x: i32, y: i32) -> enigo::InputResult<()> {
+    use windows_sys::Win32::UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*};
+    unsafe {
+        let (left, top) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN));
+        let (w, h) = (GetSystemMetrics(SM_CXVIRTUALSCREEN).max(2), GetSystemMetrics(SM_CYVIRTUALSCREEN).max(2));
+        let mut input: INPUT = std::mem::zeroed();
+        input.r#type = INPUT_MOUSE;
+        input.Anonymous.mi.dx = ((x - left) as i64 * 65535 / (w - 1) as i64) as i32;
+        input.Anonymous.mi.dy = ((y - top) as i64 * 65535 / (h - 1) as i64) as i32;
+        input.Anonymous.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+        if SendInput(1, &input, std::mem::size_of::<INPUT>() as i32) != 1 {
+            return Err(enigo::InputError::Simulate("Windows refused the pointer move"));
+        }
+    }
+    Ok(())
+}
+
+/// macOS scrolls by pixel. Elsewhere a wheel has notches, so fractions carry over.
+fn scroll(e: &mut Enigo, dx: f64, dy: f64, carry: &mut (f64, f64)) -> enigo::InputResult<()> {
+    let notch = if cfg!(target_os = "macos") { 1.0 } else { 40.0 };
+    carry.0 += dx / notch;
+    carry.1 += dy / notch;
+    let (nx, ny) = (carry.0.trunc(), carry.1.trunc());
+    carry.0 -= nx;
+    carry.1 -= ny;
+    for (n, axis) in [(nx, Axis::Horizontal), (ny, Axis::Vertical)] {
+        if n != 0.0 {
+            #[cfg(target_os = "macos")]
+            e.smooth_scroll(n as i32, axis)?;
+            #[cfg(not(target_os = "macos"))]
+            e.scroll(n as i32, axis)?;
+        }
+    }
+    Ok(())
+}
+
+fn native_code(code: &str) -> Option<u16> {
+    let mapping: KeyMappingCode = code.parse().ok()?;
+    let map = KeyMap::try_from(KeyMapping::Code(Some(mapping))).ok()?;
+    #[cfg(target_os = "macos")]
+    let native = map.mac;
+    #[cfg(windows)]
+    let native = map.win;
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let native = map.xkb;
+    (native != 0xffff).then_some(native)
+}
+
+fn button(b: u8) -> Option<Button> {
+    [Button::Left, Button::Middle, Button::Right].get(b as usize).copied()
+}
+
+pub struct Hands {
+    tx: mpsc::Sender<Command>,
+    keys: HashSet<u16>,
+    buttons: HashSet<u8>,
+}
+
+impl Default for Hands {
+    fn default() -> Self {
+        Self::with(sender().clone())
+    }
+}
+
+impl Hands {
+    fn with(tx: mpsc::Sender<Command>) -> Self {
+        Self { tx, keys: HashSet::new(), buttons: HashSet::new() }
+    }
+
+    fn send(&self, command: Command) {
+        let _ = self.tx.send(command);
+    }
+
+    fn point(&self, d: &Display, x: f64, y: f64) {
+        if x.is_finite() && y.is_finite() {
+            let at = |origin: i32, size: u32, f: f64| origin + (f.clamp(0.0, 1.0) * (size.max(1) - 1) as f64).round() as i32;
+            self.send(Command::Move(at(d.x, d.width, x), at(d.y, d.height, y)));
+        }
+    }
+
+    pub fn apply(&mut self, event: Event, display: &Display) {
+        match event {
+            Event::Move { x, y } => self.point(display, x, y),
+            Event::Down { b, x, y } => {
+                if let Some(native) = button(b) {
+                    self.point(display, x, y);
+                    if self.buttons.insert(b) {
+                        self.send(Command::Button(native, Direction::Press));
+                    }
+                }
+            }
+            Event::Up { b, x, y } => {
+                if let Some(native) = button(b) {
+                    self.point(display, x, y);
+                    if self.buttons.remove(&b) {
+                        self.send(Command::Button(native, Direction::Release));
+                    }
+                }
+            }
+            Event::Scroll { dx, dy } if dx.is_finite() && dy.is_finite() => {
+                self.send(Command::Scroll(dx.clamp(-4000.0, 4000.0), dy.clamp(-4000.0, 4000.0)));
+            }
+            Event::Scroll { .. } => {}
+            Event::Key { c, d } => {
+                let Some(code) = native_code(&c) else { return };
+                // Repeated presses pass through: that is how key repeat works.
+                if d {
+                    self.keys.insert(code);
+                    self.send(Command::Key(code, Direction::Press));
+                } else if self.keys.remove(&code) {
+                    self.send(Command::Key(code, Direction::Release));
+                }
+            }
+            Event::Text { s } => {
+                let s: String = s.chars().filter(|c| !c.is_control()).take(4000).collect();
+                if !s.is_empty() {
+                    self.send(Command::Text(s));
+                }
+            }
+        }
+    }
+
+    pub fn release_all(&mut self) {
+        for b in std::mem::take(&mut self.buttons) {
+            if let Some(native) = button(b) {
+                self.send(Command::Button(native, Direction::Release));
+            }
+        }
+        for code in std::mem::take(&mut self.keys) {
+            self.send(Command::Key(code, Direction::Release));
+        }
+    }
+}
+
+impl Drop for Hands {
+    fn drop(&mut self) {
+        self.release_all();
+    }
+}
+
+/// Monitors in the coordinates [`Event`] positions are mapped onto.
+#[cfg(not(target_os = "macos"))]
+pub fn monitors() -> Vec<Display> {
+    display_info::DisplayInfo::all()
+        .unwrap_or_default()
+        .into_iter()
+        .enumerate()
+        .map(|(i, d)| Display {
+            id: d.id,
+            name: if d.is_primary { "Main display".into() } else { format!("Display {}", i + 1) },
+            x: d.x,
+            y: d.y,
+            width: d.width,
+            height: d.height,
+            primary: d.is_primary,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn display() -> Display {
+        Display { id: 1, name: String::new(), x: -1920, y: 100, width: 1920, height: 1080, primary: false }
+    }
+
+    fn sent(events: Vec<Event>, drop_after: bool) -> Vec<String> {
+        let (tx, rx) = mpsc::channel();
+        let mut hands = Hands::with(tx);
+        for e in events {
+            hands.apply(e, &display());
+        }
+        if drop_after {
+            drop(hands);
+        } else {
+            std::mem::forget(hands);
+        }
+        rx.try_iter().map(|c| format!("{c:?}")).collect()
+    }
+
+    #[test]
+    fn positions_land_on_the_shared_display_and_never_outside_it() {
+        assert_eq!(sent(vec![Event::Move { x: 0.0, y: 0.0 }], false), ["Move(-1920, 100)"]);
+        assert_eq!(sent(vec![Event::Move { x: 9.0, y: 1.0 }], false), ["Move(-1, 1179)"]);
+        assert!(sent(vec![Event::Move { x: f64::NAN, y: 0.0 }], false).is_empty());
+    }
+
+    #[test]
+    fn a_lost_connection_lets_go_of_everything() {
+        let out = sent(vec![Event::Down { b: 0, x: 0.0, y: 0.0 }, Event::Key { c: "ShiftLeft".into(), d: true }], true);
+        assert!(out.contains(&"Button(Left, Release)".to_string()), "{out:?}");
+        assert_eq!(out.iter().filter(|c| c.starts_with("Key(")).count(), 2, "{out:?}");
+    }
+
+    #[test]
+    fn stray_releases_and_unknown_keys_do_nothing() {
+        assert!(sent(vec![Event::Key { c: "KeyA".into(), d: false }, Event::Key { c: "Nope".into(), d: true }], true).is_empty());
+    }
+}

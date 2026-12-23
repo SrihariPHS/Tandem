@@ -1,0 +1,33 @@
+import type { Paired } from "./types";
+
+const KEY = "tandem.computers";
+
+function load(): Paired[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(KEY) ?? "[]");
+    return Array.isArray(list) ? list.filter((p) => p?.id && p?.token && p?.addr) : [];
+  } catch {
+    return [];
+  }
+}
+
+class PairedList {
+  list = $state<Paired[]>(load());
+
+  #save() { localStorage.setItem(KEY, JSON.stringify(this.list)); }
+  get(id: string) { return this.list.find((p) => p.id === id); }
+  put(p: Paired) {
+    this.list = [p, ...this.list.filter((o) => o.id !== p.id)];
+    this.#save();
+  }
+  change(id: string, part: Partial<Paired>) {
+    this.list = this.list.map((p) => (p.id === id ? { ...p, ...part } : p));
+    this.#save();
+  }
+  remove(id: string) {
+    this.list = this.list.filter((p) => p.id !== id);
+    this.#save();
+  }
+}
+
+export const paired = new PairedList();
