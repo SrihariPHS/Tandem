@@ -1,0 +1,90 @@
+name: Check
+on:
+  push:
+    branches: [main, "rebuild/**"]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24, cache: npm, cache-dependency-path: ui/package-lock.json }
+      - run: npm ci && npm test && npm run build
+        working-directory: ui
+      - uses: actions/upload-artifact@v4
+        with: { name: ui, path: ui/dist }
+
+  host:
+    needs: ui
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with: { name: ui, path: ui/dist }
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: |
+          # The prebuilt libwebrtc needs clang 21 or newer.
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/llvm.asc >/dev/null
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/llvm.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-21 lld-21 pkg-config libglib2.0-dev libva-dev libdrm-dev libgbm-dev libx11-dev \
+            libxext-dev libxfixes-dev libxdamage-dev libxrandr-dev libxcomposite-dev libxtst-dev libwayland-dev libxkbcommon-dev libpipewire-0.3-dev \
+            xvfb xterm openbox x11-utils
+          echo "CC=clang-21" >> "$GITHUB_ENV"; echo "CXX=clang++-21" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+      - run: rustup component add clippy
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - run: cargo build --release -p tandem-host
+      - run: cargo build --release -p tandem-host --features test-screen --target-dir target/test-screen
+      # Tandem only ever connects over Tailscale addresses, so lend the runner one.
+      - name: Stand-in Tailscale address
+        run: |
+          case "$RUNNER_OS" in
+            Linux) sudo ip link add tandem0 type dummy && sudo ip addr add 100.64.0.1/32 dev tandem0 && sudo ip link set tandem0 up ;;
+            macOS) sudo ifconfig feth0 create && sudo ifconfig feth0 inet 100.64.0.1 netmask 255.255.255.255 up ;;
+            Windows) powershell -Command "\$i=(Get-NetAdapter | ? Status -eq Up | select -First 1).ifIndex; New-NetIPAddress -InterfaceIndex \$i -IPAddress 100.64.0.1 -PrefixLength 32 -SkipAsSource \$true" ;;
+          esac
+      - run: npm ci
+        working-directory: e2e
+      - name: End to end, synthetic screen
+        run: TANDEM_BIN="$PWD/target/test-screen/release/tandem${{ runner.os == 'Windows' && '.exe' || '' }}" e2e/run.sh
+      - name: End to end, real desktop
+        if: runner.os != 'macOS'
+        working-directory: e2e
+        run: |
+          export TANDEM_BIN="$PWD/../target/release/tandem" TANDEM_SHOT="$RUNNER_TEMP/desktop.png"
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -s "-screen 0 1280x800x24" sh -c 'openbox & sleep 1; npm run desktop'
+          else
+            TANDEM_BIN="$TANDEM_BIN.exe" npm run desktop
+          fi
+      - name: Measure
+        working-directory: e2e
+        run: TANDEM_BIN="$PWD/../target/test-screen/release/tandem${{ runner.os == 'Windows' && '.exe' || '' }}" node bench.mjs
+        if: runner.os != 'Windows'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tandem-${{ matrix.os }}
+          if-no-files-found: ignore
+          path: |
+            target/release/tandem
+            target/release/tandem.exe
+            ${{ runner.temp }}/desktop.png
