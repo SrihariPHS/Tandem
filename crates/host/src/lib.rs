@@ -12,8 +12,17 @@ pub mod terminal;
 
 use anyhow::Result;
 use parking_lot::Mutex;
-use std::{path::Path, sync::Arc};
+use std::{
+    path::Path,
+    sync::{Arc, OnceLock},
+};
 use tokio::sync::watch;
+
+/// What only an installed app can do on the host's behalf.
+pub trait Shell: Send + Sync {
+    fn opens_at_login(&self) -> bool;
+    fn open_at_login(&self, on: bool);
+}
 
 pub struct Host {
     pub store: store::Store,
@@ -22,6 +31,7 @@ pub struct Host {
     pub tailnet: server::Tailnet,
     sessions: Mutex<Vec<Arc<session::Session>>>,
     version: watch::Sender<u64>,
+    shell: OnceLock<Box<dyn Shell>>,
 }
 
 impl Host {
@@ -33,7 +43,17 @@ impl Host {
             tailnet: Default::default(),
             sessions: Default::default(),
             version: watch::channel(1).0,
+            shell: OnceLock::new(),
         }))
+    }
+
+    pub fn set_shell(&self, shell: Box<dyn Shell>) {
+        let _ = self.shell.set(shell);
+    }
+
+    /// `None` when Tandem runs without its app and cannot know.
+    pub fn shell(&self) -> Option<&dyn Shell> {
+        self.shell.get().map(|s| &**s)
     }
 
     /// Wakes everything that depends on access, sessions or requests.

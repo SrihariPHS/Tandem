@@ -22,16 +22,20 @@ android {
 }
 
 // The interface is built once, in ui/, and copied in.
-val web = tasks.register<Sync>("copyInterface") {
-    val source = rootDir.resolve("../../ui/dist")
-    doFirst { require(source.resolve("index.html").exists()) { "Build the interface first: cd ui && npm ci && npm run build" } }
-    from(source)
-    into(layout.buildDirectory.dir("interface/web"))
+abstract class CopyInterface : DefaultTask() {
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val from: DirectoryProperty
+    @get:OutputDirectory abstract val into: DirectoryProperty
+    @get:Inject abstract val files: FileSystemOperations
+
+    @TaskAction fun copy() {
+        require(from.file("index.html").get().asFile.exists()) { "Build the interface first: cd ui && npm ci && npm run build" }
+        files.sync { from(this@CopyInterface.from); into(this@CopyInterface.into.dir("web")) }
+    }
 }
-android.sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("interface"))
-tasks.named("preBuild") { dependsOn(web) }
+val web = tasks.register<CopyInterface>("copyInterface") { from = layout.settingsDirectory.dir("../../ui/dist") }
+androidComponents.onVariants { it.sources.assets?.addGeneratedSourceDirectory(web, CopyInterface::into) }
 
 dependencies {
-    implementation("androidx.webkit:webkit:1.14.0")
+    implementation("androidx.webkit:webkit:1.18.0")
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 }

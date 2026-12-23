@@ -1,5 +1,0 @@
-.toolchain/
-.gradle/
-**/build/
-local.properties
-.kotlin/

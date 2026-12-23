@@ -6,7 +6,7 @@
 
   interface Device { id: string; name: string; permissions: Permissions; lastSeen: number }
   interface State {
-    version: number; name: string; os: string; enabled: boolean; tailscale: "ok" | "checking" | "notInstalled" | "signedOut" | "stopped"; address?: string;
+    version: number; openAtLogin: boolean | null; name: string; os: string; enabled: boolean; tailscale: "ok" | "checking" | "notInstalled" | "signedOut" | "stopped"; address?: string;
     screenAllowed: boolean; inputAllowed: boolean; requests: { id: string; name: string }[];
     code?: { digits: string; url: string; qr: string; expires: number };
     sessions: { id: string; grant: string; name: string; viewing: boolean }[]; devices: Device[];
@@ -157,6 +157,7 @@
       {/if}
 
       <label class="switch master"><span>Allow connections</span><input type="checkbox" role="switch" checked={now.enabled} onchange={(e) => act({ do: "enable", on: e.currentTarget.checked })} /></label>
+      {#if now.openAtLogin !== null}<label class="switch"><span>Open when I sign in<small>So you can connect without starting Tandem first.</small></span><input type="checkbox" role="switch" checked={now.openAtLogin} onchange={(e) => act({ do: "openAtLogin", on: e.currentTarget.checked })} /></label>{/if}
       {#if !now.inputAllowed}<p class="soft">Looking only. <button class="link" onclick={() => (skipped = false)}>Finish setup</button></p>{/if}
     {/if}
     {#if lost}<p class="bad" role="alert">Tandem stopped answering. Open it again to continue.</p>{/if}

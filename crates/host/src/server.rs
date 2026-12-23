@@ -410,6 +410,7 @@ async fn admin_state(State(host): State<Arc<Host>>, Query(q): Query<Since>) -> J
         "tailscale": match &tailscale { Some(Ok(_)) => json!("ok"), Some(Err(p)) => json!(p), None => json!("checking") },
         "address": tailscale.and_then(|s| s.ok()).and_then(|s| s.addrs.first().copied()),
         "screenAllowed": screen::allowed(), "inputAllowed": input::allowed(),
+        "openAtLogin": host.shell().map(|s| s.opens_at_login()),
         "requests": host.pairing.waiting(), "code": code, "sessions": host.sessions(),
         "devices": host.store.grants().iter().map(|g| json!({"id": g.id, "name": g.name, "permissions": g.permissions, "lastSeen": g.last_seen})).collect::<Vec<_>>(),
     }))
@@ -426,6 +427,7 @@ enum Action {
     Deny { request: String },
     Revoke { device: String },
     Disconnect { session: Option<String> },
+    OpenAtLogin { on: bool },
     AskScreen,
     AskInput,
 }
@@ -448,6 +450,11 @@ async fn admin_do(State(host): State<Arc<Host>>, Json(action): Json<Action>) -> 
             host.revoke(&device).map_err(failed)?;
         }
         Action::Disconnect { session } => host.disconnect(session.as_deref()),
+        Action::OpenAtLogin { on } => {
+            if let Some(shell) = host.shell() {
+                shell.open_at_login(on);
+            }
+        }
         Action::AskScreen => screen::ask(),
         Action::AskInput => input::ask(),
     }

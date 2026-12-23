@@ -1,8 +1,0 @@
-<resources>
-    <color name="action">#B9AFFF</color>
-    <color name="on_action">#211756</color>
-    <color name="panel">#2B2839</color>
-    <color name="workspace">#171520</color>
-    <bool name="light_status">false</bool>
-    <color name="soft">#403954</color>
-</resources>

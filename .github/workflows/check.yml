@@ -45,14 +45,18 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang-21 lld-21 pkg-config libglib2.0-dev libva-dev libdrm-dev libgbm-dev libx11-dev \
             libxext-dev libxfixes-dev libxdamage-dev libxrandr-dev libxcomposite-dev libxtst-dev libwayland-dev libxkbcommon-dev libpipewire-0.3-dev \
-            xvfb xterm openbox x11-utils
+            xvfb xterm openbox x11-utils xclip libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev rpm
           echo "CC=clang-21" >> "$GITHUB_ENV"; echo "CXX=clang++-21" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
+        with: { cache-on-failure: true }
       - run: rustup component add clippy
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       - run: cargo build --release -p tandem-host
       - run: cargo build --release -p tandem-host --features test-screen --target-dir target/test-screen
+      - name: Installers
+        working-directory: apps/desktop
+        run: npx --yes @tauri-apps/cli@2 build --ci
       # Tandem only ever connects over Tailscale addresses, so lend the runner one.
       - name: Stand-in Tailscale address
         run: |
@@ -88,6 +92,10 @@ jobs:
             target/release/tandem
             target/release/tandem.exe
             target/test-screen/release/tandem
+            target/release/bundle/dmg/*.dmg
+            target/release/bundle/nsis/*.exe
+            target/release/bundle/deb/*.deb
+            target/release/bundle/rpm/*.rpm
             ${{ runner.temp }}/desktop.png
 
   android:
