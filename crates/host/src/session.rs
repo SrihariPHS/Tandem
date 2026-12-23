@@ -18,6 +18,7 @@ use libwebrtc::{
     peer_connection::{AnswerOptions, BitrateSettings, PeerConnection, PeerConnectionState},
     peer_connection_factory::{PeerConnectionFactory, RtcConfiguration, native::PeerConnectionFactoryExt},
     session_description::{SdpType, SessionDescription},
+    stats::RtcStats,
     video_source::{VideoResolution, native::NativeVideoSource},
 };
 use parking_lot::{Mutex, RwLock};
@@ -50,6 +51,8 @@ enum ClientMessage {
     ClipSet { text: String },
     ClipGet,
     Ping { n: f64 },
+    /// How the stream is doing at this end, for measurements and support.
+    Stats,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -89,6 +92,7 @@ struct View {
     display: Arc<RwLock<Display>>,
     _pump_task: AbortOnDropHandle<()>,
     _factory: Arc<PeerConnectionFactory>,
+    _awake: crate::awake::Awake,
 }
 
 impl Drop for View {
@@ -217,6 +221,7 @@ impl Runner {
             display,
             _pump_task: pump_task,
             _factory: factory,
+            _awake: crate::awake::Awake::new(),
         });
         self.set_viewing(true);
         match capture.await? {
@@ -405,6 +410,29 @@ impl Runner {
                 }
                 self.say(json!({"t": "clip", "text": text}));
             }
+            Stats => {
+                if let Some(v) = &self.view {
+                    let mut report = json!({"t": "stats", "drawn": v.pump.drawn(), "accepted": v.pump.accepted()});
+                    for stat in v.pc.get_stats().await? {
+                        match stat {
+                            RtcStats::OutboundRtp(o) => {
+                                let o = o.outbound;
+                                report["encoder"] = json!(o.encoder_implementation);
+                                report["hardware"] = json!(o.power_efficient_encoder);
+                                report["encoded"] = json!(o.frames_encoded);
+                                report["encodeSeconds"] = json!(o.total_encode_time);
+                                report["keyFrames"] = json!(o.key_frames_encoded);
+                                report["qpSum"] = json!(o.qp_sum);
+                                report["targetKbps"] = json!((o.target_bitrate / 1000.0).round());
+                                report["limitedBy"] = json!(format!("{:?}", o.quality_limitation_reason));
+                            }
+                            RtcStats::MediaSource(m) => report["sourceFrames"] = json!(m.video.frames),
+                            _ => {}
+                        }
+                    }
+                    self.say(report);
+                }
+            }
             Ping { n } => self.say(json!({"t": "pong", "n": n})),
         }
         Ok(())
@@ -449,10 +477,8 @@ fn realistic_h264(sdp: &str) -> String {
         .collect()
 }
 
-fn level(s: &str) -> String { if std::env::var_os("NOLEVEL").is_some() { s.into() } else { realistic_h264(s) } }
-
 async fn answer(pc: &PeerConnection, offer: &str, loopback: bool) -> Result<String> {
-    let offer = SessionDescription::parse(&prefer_h264(&level(&scrub(offer, loopback))), SdpType::Offer).context("The viewer sent an unreadable offer")?;
+    let offer = SessionDescription::parse(&prefer_h264(&realistic_h264(&scrub(offer, loopback))), SdpType::Offer).context("The viewer sent an unreadable offer")?;
     pc.set_remote_description(offer).await?;
     let answer = pc.create_answer(AnswerOptions::default()).await?;
     pc.set_local_description(answer.clone()).await?;

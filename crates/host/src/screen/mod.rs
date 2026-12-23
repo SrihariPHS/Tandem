@@ -25,7 +25,13 @@ use libwebrtc::{
 };
 use parking_lot::Mutex;
 use serde::Serialize;
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
+    time::Duration,
+};
 use tokio::sync::Notify;
 
 /// A display, positioned in the coordinates the input system uses.
@@ -75,6 +81,8 @@ pub struct Pump {
     source: NativeVideoSource,
     latest: Mutex<Option<VideoFrame<Buffer>>>,
     changed: Notify,
+    drawn: AtomicU32,
+    accepted: AtomicU32,
 }
 
 const SETTLE_EVERY: Duration = Duration::from_millis(120);
@@ -83,15 +91,26 @@ const HEARTBEAT: Duration = Duration::from_secs(1);
 
 impl Pump {
     pub fn new(source: NativeVideoSource) -> Arc<Self> {
-        Arc::new(Self { source, latest: Mutex::new(None), changed: Notify::new() })
+        Arc::new(Self { source, latest: Mutex::new(None), changed: Notify::new(), drawn: AtomicU32::new(0), accepted: AtomicU32::new(0) })
     }
 
     /// Called on the capture thread, so a new frame reaches the encoder at once.
     pub fn push(&self, buffer: Buffer) {
         let frame = VideoFrame { rotation: VideoRotation::VideoRotation0, timestamp_us: 0, frame_metadata: None, buffer };
-        self.source.capture_frame(&frame);
+        self.drawn.fetch_add(1, Ordering::Relaxed);
+        if self.source.capture_frame(&frame) {
+            self.accepted.fetch_add(1, Ordering::Relaxed);
+        }
         *self.latest.lock() = Some(frame);
         self.changed.notify_one();
+    }
+
+    /// New pictures from the screen, and how many WebRTC took on.
+    pub fn drawn(&self) -> u32 {
+        self.drawn.load(Ordering::Relaxed)
+    }
+    pub fn accepted(&self) -> u32 {
+        self.accepted.load(Ordering::Relaxed)
     }
 
     pub async fn run(self: Arc<Self>) {

@@ -35,18 +35,21 @@ try {
     const v = document.querySelector("video"), delays = [], gaps = [];
     let last = 0;
     const stats = async () => [...(await window.pcs.at(-1).getStats()).values()].find((s) => s.type === "inbound-rtp" && s.kind === "video");
-    const a = await stats(), end = performance.now() + 15000;
+    const h0 = await window.hostStats(), a = await stats(), end = performance.now() + 15000;
     await new Promise((done) => {
       const f = (now) => { delays.push(window.readDelay()); if (last) gaps.push(now - last); last = now; performance.now() < end ? v.requestVideoFrameCallback(f) : done(); };
       v.requestVideoFrameCallback(f);
     });
-    const z = await stats();
-    return { delays, gaps, kbps: ((z.bytesReceived - a.bytesReceived) * 8) / 15000, fps: (z.framesDecoded - a.framesDecoded) / 15, lost: z.packetsLost, size: `${z.frameWidth}x${z.frameHeight}`, decoder: z.decoderImplementation };
+    const z = await stats(), h = await window.hostStats();
+    const per = (k) => +((h[k] - h0[k]) / 15).toFixed(1);
+    const host = { encoder: h.encoder, hardware: h.hardware, drawnFps: per('drawn'), acceptedFps: per('accepted'), encodedFps: per('encoded'), encodeMs: +(((h.encodeSeconds - h0.encodeSeconds) / (h.encoded - h0.encoded)) * 1000).toFixed(1), qp: +((h.qpSum - h0.qpSum) / (h.encoded - h0.encoded)).toFixed(0), targetKbps: h.targetKbps, limitedBy: h.limitedBy };
+    return { host, delays, gaps, kbps: ((z.bytesReceived - a.bytesReceived) * 8) / 15000, fps: (z.framesDecoded - a.framesDecoded) / 15, lost: z.packetsLost, size: `${z.frameWidth}x${z.frameHeight}`, decoder: z.decoderImplementation };
   });
   out.busy = {
     size: run.size, decoder: run.decoder, fps: +run.fps.toFixed(1), mbps: +(run.kbps / 1000).toFixed(2), delayMs: { median: q(run.delays, 0.5), p95: q(run.delays, 0.95) },
     frameGapMs: { median: +q(run.gaps, 0.5).toFixed(1), p99: +q(run.gaps, 0.99).toFixed(1) }, hostCpuPercent: +(((cpuSeconds(host.pid) - c0) / 15) * 100).toFixed(1), hostMemoryMb: +rssMb(host.pid).toFixed(0),
   };
+  out.host = run.host;
   await p.close();
   await sleep(3000);
   c0 = cpuSeconds(host.pid);

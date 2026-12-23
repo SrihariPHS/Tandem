@@ -54,7 +54,7 @@ objc2-screen-capture-kit = "0.3"
 objc2-application-services = { version = "0.3", features = ["AXUIElement", "HIServices"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi"] }
+windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_System_Power"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 display-info = "0.5"

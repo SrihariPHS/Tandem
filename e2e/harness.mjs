@@ -66,6 +66,14 @@ export async function phone(b, landscape = false) {
     const O = RTCPeerConnection;
     window.pcs = [];
     window.RTCPeerConnection = class extends O { constructor(...a) { super(...a); window.pcs.push(this); } };
+    const S = WebSocket;
+    window.WebSocket = class extends S { constructor(...a) { super(...a); window.socket = this; } };
+    window.hostStats = () => new Promise((r) => {
+      const ws = window.socket;
+      const f = (e) => { const m = typeof e.data === "string" && JSON.parse(e.data); if (m?.t === "stats") { ws.removeEventListener("message", f); r(m); } };
+      ws.addEventListener("message", f);
+      ws.send('{"t":"stats"}');
+    });
     // Reads the clock drawn into the synthetic screen.
     window.readDelay = () => {
       const v = document.querySelector("video"), c = (window.probe ??= new OffscreenCanvas(480, 4)), x = c.getContext("2d", { willReadFrequently: true });
