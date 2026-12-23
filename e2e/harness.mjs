@@ -7,7 +7,7 @@ import { chromium, webkit } from "playwright-core";
 
 export const BIN = process.env.TANDEM_BIN;
 if (!BIN) throw new Error("Set TANDEM_BIN to a tandem built with --features test-screen");
-export const PORT = process.env.TANDEM_PORT ?? String(49000 + (process.pid % 900));
+export const PORT = process.env.TANDEM_PORT ?? String(21000 + (process.pid % 900));
 export const BASE = `http://127.0.0.1:${PORT}`;
 export const ALL = { view: true, control: true, commands: true, clipboard: true, files: true };
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

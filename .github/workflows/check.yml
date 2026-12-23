@@ -65,23 +65,20 @@ jobs:
       - run: cargo test --workspace
       - run: cargo build --release -p tandem-host
       - run: cargo build --release -p tandem-host --features test-screen --target-dir target/test-screen
-      - name: Installers
-        working-directory: apps/desktop
-        run: npx --yes @tauri-apps/cli@2 build --ci
       # Tandem only ever connects over Tailscale addresses, so lend the runner one.
       - name: Stand-in Tailscale address
         run: |
           case "$RUNNER_OS" in
             Linux) sudo ip link add tandem0 type dummy && sudo ip addr add 100.64.0.1/32 dev tandem0 && sudo ip link set tandem0 up ;;
             macOS) sudo ifconfig feth0 create && sudo ifconfig feth0 inet 100.64.0.1 netmask 255.255.255.255 up ;;
-            Windows) netsh interface ipv4 add address name="Loopback Pseudo-Interface 1" address=100.64.0.1 mask=255.255.255.255 && sleep 3 && netsh interface ipv4 show addresses ;;
+            Windows) powershell -File e2e/windows-address.ps1 ;;
           esac
       - run: npm ci
         working-directory: e2e
       - name: End to end, synthetic screen
         run: TANDEM_BIN="$PWD/target/test-screen/release/tandem${{ runner.os == 'Windows' && '.exe' || '' }}" e2e/run.sh
       - name: End to end, real desktop
-        if: runner.os != 'macOS'
+        if: ${{ !cancelled() && runner.os != 'macOS' }}
         working-directory: e2e
         run: |
           export TANDEM_BIN="$PWD/../target/release/tandem" TANDEM_SHOT="$RUNNER_TEMP/desktop.png"
@@ -98,6 +95,10 @@ jobs:
         working-directory: e2e
         run: TANDEM_BIN="$PWD/../target/test-screen/release/tandem${{ runner.os == 'Windows' && '.exe' || '' }}" node bench.mjs
         if: runner.os != 'Windows'
+      - name: Installers
+        if: ${{ !cancelled() }}
+        working-directory: apps/desktop
+        run: npx --yes @tauri-apps/cli@2 build --ci
       - uses: actions/upload-artifact@v4
         if: always()
         with:
