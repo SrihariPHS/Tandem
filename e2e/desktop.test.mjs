@@ -25,7 +25,7 @@ $t.Add_TextChanged({ [IO.File]::WriteAllText('${file.replaceAll("\\", "\\\\")}',
 }
 const green = () => p.evaluate(() => {
   const v = document.querySelector("video"), c = document.createElement("canvas");
-  if (v.videoWidth < 64) return null;
+  if (!v || v.videoWidth < 64) return null;
   c.width = v.videoWidth; c.height = v.videoHeight;
   const x = c.getContext("2d");
   x.drawImage(v, 0, 0);
@@ -65,7 +65,7 @@ test("typing on the phone keyboard reaches the program", async () => {
   await until(() => typed().includes("hello from the phone"), "typed text, got: " + JSON.stringify(typed()));
 });
 
-test("accents and emoji-free symbols survive", async () => {
+test("accents and symbols survive", async () => {
   await p.keyboard.insertText("café £5 {x} @home");
   await p.keyboard.press("Enter");
   await until(() => typed().includes("café £5 {x} @home"), "symbols, got: " + JSON.stringify(typed()));

@@ -1,6 +1,7 @@
 //! Tandem's host: everything a computer does so that its owner can reach it.
 
 mod awake;
+mod clipboard;
 pub mod input;
 pub mod pairing;
 pub mod screen;

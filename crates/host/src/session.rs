@@ -397,14 +397,14 @@ impl Runner {
                 if text.len() > MAX_CLIPBOARD {
                     anyhow::bail!("That is too much text for the clipboard. Send it as a file.");
                 }
-                tokio::task::spawn_blocking(move || arboard::Clipboard::new()?.set_text(text)).await??;
+                crate::clipboard::set(text).await?;
                 self.say(json!({"t": "clipSaved"}));
             }
             ClipGet => {
                 if !self.may(|p| p.clipboard) {
                     return Err(denied("Clipboard sharing"));
                 }
-                let text = tokio::task::spawn_blocking(|| arboard::Clipboard::new().and_then(|mut c| c.get_text())).await?.unwrap_or_default();
+                let text = crate::clipboard::get().await?;
                 if text.len() > MAX_CLIPBOARD {
                     anyhow::bail!("The clipboard holds too much text to send.");
                 }
