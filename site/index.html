@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tandem: use your computer from your phone</title>
+<meta name="description" content="See and use your own Mac, Windows or Linux computer from your phone. Private over Tailscale, with no Tandem account.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffd447">
+<meta property="og:title" content="Tandem: use your computer from your phone">
+<meta property="og:description" content="See and use your own computer from your phone, privately over Tailscale.">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="./icon-180.png">
+<script type="module" src="/src/main.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+<header class="top"><div class="wrap">
+  <a class="logo" href="./"><svg viewBox="0 0 38 30" aria-hidden="true"><rect x="1.5" y="1.5" width="25" height="18" rx="4" fill="#fff" stroke="#17191b" stroke-width="3"/><rect x="21.5" y="8.5" width="15" height="20" rx="4" fill="#17191b" stroke="#17191b" stroke-width="3"/></svg>Tandem</a>
+  <nav aria-label="Main"><a href="#setup">Setup</a><a href="./privacy.html">Privacy</a><a href="#get">Get Tandem</a></nav>
+</div></header>
+
+<main id="main">
+<div class="hero"><div class="wrap">
+  <div class="words">
+    <h1>Your computer, on your phone</h1>
+    <p class="lead">Tandem shows you your own Mac, Windows or Linux computer and lets you use it from wherever you are.</p>
+    <div class="actions"><a class="button" href="#setup">See how to set it up</a></div>
+  </div>
+  <div class="pair" role="group" aria-label="Try it: touch the phone and the computer follows">
+    <div class="computer"><div class="screen" data-computer aria-hidden="true"></div><p class="watch">Your phone is viewing this screen</p></div>
+    <div class="phone"><div class="glass"><div class="screen" data-phone></div></div>
+      <div class="bar" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.5A1.5 1.5 0 014.5 5h11A1.5 1.5 0 0117 6.5v7a1.5 1.5 0 01-1.5 1.5h-11A1.5 1.5 0 013 13.5zM20.5 9v8.5A1.5 1.5 0 0119 19H8"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6h15A1.5 1.5 0 0121 7.5v9a1.5 1.5 0 01-1.5 1.5h-15A1.5 1.5 0 013 16.5v-9A1.5 1.5 0 014.5 6zM8 14h8"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7l5 5-5 5M12.5 17H19"/></svg>
+      </div></div>
+  </div>
+</div></div>
+
+<section class="keeps"><div class="wrap">
+  <div class="words">
+    <h2>Lose signal without losing your place</h2>
+    <p class="lead">Go through a tunnel, lock the phone or answer a call. Programs on the computer keep running, and Tandem catches up when you return.</p>
+    <button class="button" data-signal>Lose the signal</button>
+    <p data-note role="status">Try it with this backup.</p>
+  </div>
+  <div class="runs">
+    <div class="run" data-run="computer"><h3>Computer <span>Working</span></h3><pre></pre></div>
+    <div class="run" data-run="phone"><h3>Phone <span>Connected</span></h3><pre></pre></div>
+  </div>
+</div></section>
+
+<section class="setup" id="setup"><div class="wrap">
+  <h2>Set up once, at the computer</h2>
+  <ol class="steps">
+    <li><div class="shot"><img src="./shots/start.webp" width="1120" height="968" loading="lazy" alt="Tandem’s first screen, asking you to turn on Tailscale"></div>
+      <h3>1. Turn on Tailscale</h3><p>It’s a free app that links your own devices privately. Install it on the computer and the phone, and sign in to both with the same account.</p></li>
+    <li><div class="shot"><img src="./shots/permissions.webp" width="1120" height="918" loading="lazy" alt="Tandem asking for permission to show the screen"></div>
+      <h3>2. Open Tandem</h3><p>It takes you through each permission your computer asks for, one at a time, and tells you when you’re done.</p></li>
+    <li><div class="shot"><img src="./shots/code.webp" width="1120" height="1160" loading="lazy" alt="A square code beside the words Point your phone’s camera here"></div>
+      <h3>3. Point your phone at the code</h3><p>Your computer opens in the phone’s browser. There’s nothing to install, and no address to type.</p></li>
+  </ol>
+</div></section>
+
+<section class="yours"><div class="wrap">
+  <img src="./shots/asking.webp" width="1120" height="900" loading="lazy" alt="Tandem asking: Let pixel-9 use this computer? with Don’t allow and Allow buttons">
+  <div class="words">
+    <h2>Nobody gets in without a yes</h2>
+    <dl class="facts">
+      <div><dt>You choose what each device may do</dt><dd>Looking, using the mouse, running commands, copying and sending files are separate switches.</dd></div>
+      <div><dt>You can always see who’s watching</dt><dd>The computer names the device on screen, with a button that disconnects it at once.</dd></div>
+      <div><dt>Your screen never comes to us</dt><dd>It travels between your own devices over Tailscale. Tandem has no accounts and no servers. <a href="./privacy.html">Read the details</a></dd></div>
+    </dl>
+  </div>
+</div></section>
+
+<section class="where"><div class="wrap">
+  <h2>What works on which device</h2>
+  <table>
+    <thead><tr><th scope="col">Device</th><th scope="col">Use it from your phone</th><th scope="col">Use it to reach others</th></tr></thead>
+    <tbody id="devices">
+      <tr><th scope="row">Mac</th><td data-label="Use it from your phone"><b>Yes.</b> macOS 13 or later</td><td data-label="Use it to reach others">In a browser</td></tr>
+      <tr><th scope="row">Windows</th><td data-label="Use it from your phone"><b>Yes.</b> Windows 10 or later</td><td data-label="Use it to reach others">In a browser</td></tr>
+      <tr><th scope="row">Linux</th><td data-label="Use it from your phone"><b>Yes</b> with X11. With Wayland, someone at the computer approves each connection</td><td data-label="Use it to reach others">In a browser</td></tr>
+      <tr><th scope="row">Android</th><td data-label="Use it from your phone">Not yet</td><td data-label="Use it to reach others">In a browser or the app</td></tr>
+      <tr><th scope="row">iPhone and iPad</th><td data-label="Use it from your phone"><b>No.</b> Apple doesn’t let any app control them</td><td data-label="Use it to reach others">In Safari or the app</td></tr>
+    </tbody>
+  </table>
+</div></section>
+
+<section class="get" id="get"><div class="wrap">
+  <h2>Tandem isn’t released yet</h2>
+  <p class="lead">It’s being tested on more computers first. When it’s ready, the Mac, Windows and Linux downloads will be here. If you build software, you can try it from the source today.</p>
+  <div class="actions"><a class="button" href="https://github.com/SrihariPHS/Tandem/tree/rebuild/one-tandem">Open the source on GitHub</a></div>
+</div></section>
+</main>
+
+<footer><div class="wrap"><span>Tandem</span><div><a href="#setup">Setup</a><a href="./privacy.html">Privacy</a><a href="https://github.com/SrihariPHS/Tandem">GitHub</a></div></div></footer>
+</body>
+</html>

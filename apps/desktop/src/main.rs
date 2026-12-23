@@ -182,8 +182,7 @@ fn tray(app: &AppHandle, host: &Arc<Host>) -> tauri::Result<Tray> {
     )?;
     let h = host.clone();
     let icon = TrayIconBuilder::with_id("tandem")
-        .icon(icon(false))
-        .icon_as_template(true)
+        .icon_templated(icon(false))
         .tooltip("Tandem")
         .menu(&menu)
         .on_menu_event(move |app, event| match event.id().as_ref() {
@@ -223,8 +222,7 @@ async fn follow(app: AppHandle, host: Arc<Host>) {
             let _ = tray.status.set_text(&text);
             let _ = tray.stop.set_enabled(live);
             let _ = tray.allow.set_checked(enabled);
-            let _ = tray.icon.set_icon(Some(icon(live)));
-            let _ = tray.icon.set_icon_as_template(!live);
+            let _ = if live { tray.icon.set_icon(Some(icon(true))) } else { tray.icon.set_icon_templated(Some(icon(false))) };
             let _ = tray.icon.set_tooltip(Some(format!("Tandem: {text}")));
         });
 

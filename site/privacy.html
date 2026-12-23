@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Privacy in Tandem</title>
+<meta name="description" content="What Tandem can see, who can connect to your computer, and how to stop it.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffd447">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/src/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+<header class="top"><div class="wrap">
+  <a class="logo" href="./"><svg viewBox="0 0 38 30" aria-hidden="true"><rect x="1.5" y="1.5" width="25" height="18" rx="4" fill="#fff" stroke="#17191b" stroke-width="3"/><rect x="21.5" y="8.5" width="15" height="20" rx="4" fill="#17191b" stroke="#17191b" stroke-width="3"/></svg>Tandem</a>
+  <nav aria-label="Main"><a href="./#setup">Setup</a><a href="./privacy.html" aria-current="page">Privacy</a><a href="./#get">Get Tandem</a></nav>
+</div></header>
+<main id="main" class="wrap doc">
+  <h1>Privacy in Tandem</h1>
+  <p class="lead">Tandem has no account, no server and no tracking. We never receive your screen, your typing, your files or the names of your devices.</p>
+  <h2>How your screen travels</h2>
+  <p>It goes from your computer to your phone over Tailscale, which encrypts it and proves which device is at each end. The picture is encrypted a second time by the browser’s own video connection. Tandem doesn’t listen on your home Wi‑Fi or the internet.</p>
+  <p>Tailscale is a separate company. It knows which devices are in your network and may relay encrypted traffic when they can’t reach each other directly, but can’t read it.</p>
+  <h2>Who can connect</h2>
+  <p>Only devices you’ve allowed at the computer. Permission belongs to that one device, so copying it to another doesn’t work. Codes work once and last five minutes.</p>
+  <h2>How to stop it</h2>
+  <ul>
+    <li>Choose <b>Disconnect now</b> in Tandem to end what’s happening this moment.</li>
+    <li>Choose <b>Remove</b> beside a device to take away its permission for good.</li>
+    <li>Switch off <b>Allow connections</b> to refuse everyone.</li>
+  </ul>
+  <h2>What Tandem can’t protect you from</h2>
+  <p>Someone holding your unlocked phone can use any computer it’s allowed to use, so keep a passcode on it, and remove it in Tandem if it’s lost. A device allowed to use the mouse or run commands can do anything you could do sitting there. Only allow devices you own.</p>
+  <h2>What’s kept on your devices</h2>
+  <p>Your computer keeps a list of allowed devices and when each was last used. Your phone keeps the names of your computers and its permission to use them. Tandem doesn’t save pictures of your screen.</p>
+</main>
+<footer><div class="wrap"><span>Tandem</span><div><a href="./">Home</a><a href="https://github.com/SrihariPHS/Tandem">GitHub</a></div></div></footer>
+</body>
+</html>

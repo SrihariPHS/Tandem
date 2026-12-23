@@ -2,6 +2,7 @@
 import { createServer } from "node:http";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { extname, join } from "node:path";
+import QRCode from "qrcode";
 import { browser } from "./harness.mjs";
 
 const out = process.argv[2], root = new URL("../ui/dist/", import.meta.url).pathname;
@@ -10,7 +11,8 @@ const yes = { view: true, control: true, commands: false, clipboard: true, files
 const base = { version: 1, id: "a", name: "Kitchen iMac", os: "macos", enabled: true, tailscale: "ok", address: "100.64.0.1", screenAllowed: true, inputAllowed: true, openAtLogin: true, requests: [], code: null, sessions: [], devices: [] };
 const t = Math.floor(Date.now() / 1000);
 const devices = [{ id: "1", name: "pixel-9", permissions: yes, lastSeen: t - 30 }, { id: "2", name: "ipad", permissions: yes, lastSeen: t - 90000 }];
-const qr = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29"><path d="M0 0h29v29H0z" fill="#fff"/><path d="M4 4h7v7H4zM18 4h7v7h-7zM4 18h7v7H4zM13 5h2v3h-2zM13 12h5v2h-5zM19 15h4v2h-4zM14 19h3v4h-3zM20 20h4v4h-4z"/></svg>`;
+// A real code, for an address nobody can reach.
+const qr = await QRCode.toString("http://100.64.0.1:48800/#pair=0123456789abcdef0123456789abcdef", { type: "svg", margin: 1 });
 const states = {
   "1-start": { ...base, tailscale: "notInstalled", screenAllowed: false, inputAllowed: false },
   "2-permissions": { ...base, screenAllowed: false, inputAllowed: false },
@@ -43,7 +45,7 @@ const b = await browser();
 for (const scheme of ["light", "dark"]) {
   for (const [name, s] of Object.entries(states)) {
     current = s;
-    const p = await b.newPage({ viewport: { width: 560, height: 720 }, colorScheme: scheme });
+    const p = await b.newPage({ viewport: { width: 560, height: 450 }, deviceScaleFactor: 2, colorScheme: scheme });
     await p.goto(url + "#local=x");
     await p.waitForSelector("main h1");
     if (name.startsWith("7")) await p.getByRole("button", { name: /pixel-9/ }).click();

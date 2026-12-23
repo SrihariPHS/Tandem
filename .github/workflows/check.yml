@@ -21,6 +21,17 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: ui, path: ui/dist }
 
+  site:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24, cache: npm, cache-dependency-path: site/package-lock.json }
+      - run: npm ci && npm run build
+        working-directory: site
+      - uses: actions/upload-artifact@v4
+        with: { name: site, path: site/dist }
+
   host:
     needs: ui
     strategy:
