@@ -38,6 +38,14 @@ impl Shell for Login {
     }
 }
 
+/// Whether opening at sign-in still points at where the app used to be. Saving it
+/// again every time would make macOS announce it every time.
+fn moved() -> bool {
+    let entry = std::env::home_dir().unwrap_or_default().join("Library/LaunchAgents/Tandem.plist");
+    let (Ok(entry), Ok(app)) = (std::fs::read_to_string(entry), std::env::current_exe()) else { return false };
+    !cfg!(debug_assertions) && !entry.contains(&format!("<string>{}</string>", app.display()))
+}
+
 fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("TANDEM_LOG").unwrap_or_else(|_| "warn,tandem_host=info".into()))
@@ -59,8 +67,7 @@ fn main() {
             app.manage(host.clone());
             app.manage(tray(app.handle(), &host)?);
             let login = Login(app.handle().clone());
-            // Saved again each time, so opening at sign-in still works after the app is moved.
-            if first_run || (!cfg!(debug_assertions) && login.opens_at_login()) {
+            if first_run || (login.opens_at_login() && moved()) {
                 login.open_at_login(true);
             }
 
