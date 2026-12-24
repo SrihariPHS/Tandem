@@ -597,7 +597,7 @@ pub async fn run(host: Arc<Host>, socket: WebSocket, grant: crate::store::Grant,
         tokio::select! {
             _ = session.stop.cancelled() => break "stopped",
             _ = changes.changed() => if !runner.permissions_changed() { break "revoked" },
-            // The viewer pings every 10 seconds while open; silence means it is gone.
+            // The viewer pings every 5 seconds while open; silence means it is gone.
             message = tokio::time::timeout(Duration::from_secs(35), stream.next()) => match message {
                 Ok(Some(Ok(Message::Text(t)))) => match serde_json::from_str::<ClientMessage>(&t) {
                     Ok(m) => if let Err(e) = runner.handle(m).await { runner.say(json!({"t": "error", "message": e.to_string()})) },

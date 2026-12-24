@@ -5,7 +5,7 @@ import type { HostState, InputEvent, Paired } from "./types";
 export type Status = "connecting" | "ready" | "lost" | "ended";
 export interface Quality { maxEdge: number; fps: number; kbps: number }
 
-const PING_EVERY = 10_000;
+const PING_EVERY = 5000;
 /** A busy mobile link can take seconds to answer; a dead one never does. */
 const PATIENCE = 5000;
 /** What a slow device is asked to cope with instead, step by step. */

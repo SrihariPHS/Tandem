@@ -77,7 +77,10 @@ test("clipboard goes both ways", async () => {
   const box = p.getByLabel("Text to share");
   await box.fill("shared words");
   await p.getByRole("button", { name: /Put this on/ }).click();
-  await p.getByText("Copied to the computer").waitFor();
+  await p.getByText("Copied to").waitFor();
+  // The sheet steps aside so that can be read.
+  await p.getByRole("button", { name: "More" }).click();
+  await p.getByRole("button", { name: /Copy and paste/ }).click();
   await box.fill("");
   await p.getByRole("button", { name: /Get what/ }).click();
   await until(async () => (await box.inputValue()) === "shared words", "clipboard text");

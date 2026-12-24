@@ -288,7 +288,7 @@
   {#if live && may?.control && !touch}
     <p class="look" role="status">You can look, but not touch yet. On {name}, open Tandem and follow <b>{phone ? "Let Tandem tap and type" : "Let Tandem use the mouse and keyboard"}</b>.</p>
   {/if}
-  {#if toast}<div class="toast" role="status">{toast}</div>{/if}
+  {#if toast && connection.status !== "ended"}<div class="toast" role="status">{toast}</div>{/if}
   {#if sending !== undefined}<progress value={sending} aria-label="Sending file"></progress>{/if}
 
   {#if terminal !== undefined && TerminalView}
@@ -367,13 +367,13 @@
       {#if may?.clipboard}<button class="row" onclick={() => (panel = "clipboard")}><span>{phone ? `Copy text to ${name}` : "Copy and paste between devices"}</span><Icon name="next" size={20} /></button>{/if}
       {#if may?.files}<label class="row"><span>Send files to {name}</span><input type="file" multiple onchange={(e) => { files(e.currentTarget.files); panel = ""; }} /></label>{/if}
     </div>
-    {#if !may?.clipboard || (!phone && (!may?.commands || !may?.files))}<p class="soft">To allow more from this device, such as commands or files, open Tandem on {name}.</p>{/if}
+    {#if !may?.clipboard || (!phone && (!may?.commands || !may?.files))}<p class="soft">{phone ? `To copy text to ${name}, open Tandem there and allow it for this device.` : `To allow more from this device, such as commands or files, open Tandem on ${name}.`}</p>{/if}
     <button class="button stop wide" onclick={() => { connection.close(); onhome(); }}>Disconnect</button>
   </Sheet>
 {:else if panel === "clipboard"}
   <Sheet title="Copy and paste" onclose={() => (panel = "")}>
     <textarea id="clip" class="field" rows="5" bind:value={clipText} placeholder="Paste or type here" aria-label="Text to share"></textarea>
-    <button class="button wide" disabled={!clipText} onclick={() => connection.copyTo(clipText)}>Put this on {name}’s clipboard</button>
+    <button class="button wide" disabled={!clipText} onclick={() => { connection.copyTo(clipText); panel = ""; }}>Put this on {name}’s clipboard</button>
     {#if !phone}<button class="button quiet wide" onclick={() => connection.copyFrom()}>Get what’s copied on {name}</button>{/if}
     {#if clipText}<button class="button quiet wide" onclick={copyHere}>Copy to this device</button>{/if}
   </Sheet>
