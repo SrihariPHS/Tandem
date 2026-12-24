@@ -20,6 +20,7 @@ Read this first when resuming. Update it whenever something is verified.
 - WebRTC on Android finds its native functions by name. Without LiveKit's `configure_jni_symbols` the app dies when the first viewer connects.
 - WebRTC offers H.264 on every Android phone, even one with no H.264 chip, and then sends nothing. The phone reports what it can encode.
 - Android 13 and later deny the accessibility switch to apps from outside the Play Store until **Allow restricted settings** is chosen in App info. `adb install` hides this. Setup explains it.
+- From Android 15's first quarterly update, locking the phone ends screen sharing (Google's documentation; the emulator here is older and carries on, with or without a PIN). So a phone cannot be reached unattended.
 - On Windows, WebRTC ignores the loopback adapter, so tests need a real network adapter.
 - The phone keyboard covers a fixed page. `lib/keyboard.svelte.ts` measures what is left.
 - A frozen machine closes no connection. The viewer asks for a sign of life every 5 seconds.

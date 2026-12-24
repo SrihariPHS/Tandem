@@ -112,7 +112,7 @@
         <li class={{ done: now.screenAllowed, later: step < 2 }}>
           <h2>Let Tandem show the screen</h2>
           {#if step === 2}
-            <p class="soft">{android ? "Android asks every time you start sharing, and shows a notice until you stop." : now.os === "macos" ? "Your Mac will ask. Switch on Tandem in the list that opens, then choose Quit & Reopen." : "Sign in to the desktop on this computer, then open Tandem there."}</p>
+            <p class="soft">{android ? "Android asks every time you start sharing, and shows a notice until you stop. On newer phones, locking the phone stops it too." : now.os === "macos" ? "Your Mac will ask. Switch on Tandem in the list that opens, then choose Quit & Reopen." : "Sign in to the desktop on this computer, then open Tandem there."}</p>
             {#if android || now.os === "macos"}<button class="button" onclick={() => act({ do: "askScreen" })}>{android ? "Start sharing" : "Open the setting"}</button>{/if}
           {/if}
         </li>

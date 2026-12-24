@@ -28,7 +28,7 @@ On a server without a desktop, `tandem run` shares the terminal, and `tandem pai
 | Windows 10+ | Yes | Browser |
 | Linux with X11 | Yes | Browser |
 | Linux with Wayland | The desktop asks each time you connect | Browser |
-| Android 10+ | With the app. Android asks each time you start sharing. No terminal or files | Browser or app |
+| Android 10+ | With the app. Android asks each time you start sharing, and newer versions stop when the phone locks. No terminal or files | Browser or app |
 | iPhone, iPad | Apple lets no app control these | Safari or app |
 
 ## Privacy
