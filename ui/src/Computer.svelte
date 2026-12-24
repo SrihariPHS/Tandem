@@ -112,14 +112,14 @@
         <li class={{ done: now.screenAllowed, later: step < 2 }}>
           <h2>Let Tandem show the screen</h2>
           {#if step === 2}
-            <p class="soft">{android ? "Android asks every time you start sharing, and shows a notice until you stop. On newer phones, locking the phone stops it too." : now.os === "macos" ? "Your Mac will ask. Switch on Tandem in the list that opens, then choose Quit & Reopen." : "Sign in to the desktop on this computer, then open Tandem there."}</p>
+            <p class="soft">{android ? "Android asks every time you start sharing, and shows a notice until you stop. On newer phones, locking the phone stops it too." : now.os === "macos" ? "Your Mac will ask. Switch on Tandem 2 in the list that opens, then choose Quit & Reopen." : "Sign in to the desktop on this computer, then open Tandem there."}</p>
             {#if android || now.os === "macos"}<button class="button" onclick={() => act({ do: "askScreen" })}>{android ? "Start sharing" : "Open the setting"}</button>{/if}
           {/if}
         </li>
         <li class={{ done: now.inputAllowed, later: step < 3 }}>
           <h2>{android ? "Let Tandem tap and type" : "Let Tandem use the mouse and keyboard"}</h2>
           {#if step === 3}
-            <p class="soft">{android ? "In the list that opens, choose Tandem and switch it on. Without this, others can look but not touch." : "Switch on Tandem in the list that opens. Without this, your phone can look but not touch."}</p>
+            <p class="soft">{android ? "In the list that opens, choose Tandem and switch it on. Without this, others can look but not touch." : `Switch on ${now.os === "macos" ? "Tandem 2" : "Tandem"} in the list that opens. Without this, your phone can look but not touch.`}</p>
             <button class="button" onclick={() => { act({ do: "askInput" }); tried = true; }}>Open the setting</button>
             {#if android && tried}
               <p class="soft">Did it say access was denied? Android does that to apps from outside the Play Store. Open <b>App info</b>, tap the three dots at the top, choose <b>Allow restricted settings</b>, then come back and try again.</p>

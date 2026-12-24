@@ -1,6 +1,6 @@
 # Moving from the earlier Tandem
 
-Nothing is replaced. The new Tandem has its own app, settings folder (`Tandem 2`, or `~/.config/tandem-2` on Linux) and port (48800), so both can run side by side. It never reads or changes the old settings.
+Nothing is replaced. The new Tandem installs as **Tandem 2**, because an app of the same name would overwrite the old one. It has its own settings folder (`Tandem 2`, or `~/.config/tandem-2` on Linux) and port (48800), so both can run side by side. It never reads or changes the old settings.
 
 1. Install the new Tandem on one computer and add your phone.
 2. Use it for a while. The old one stays available at port 48480.
