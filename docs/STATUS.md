@@ -67,5 +67,5 @@ Website: no axe violations at 1440 and 390 wide, no sideways scrolling from 320 
 - Physical phones: hardware encoding on Android, heat, battery, radio delay, the camera scan.
 - Two real machines over Tailscale, including a relayed connection.
 - Long sessions, sleep and wake, changing network on a real phone.
-- The desktop window on all three systems, Safari and Wayland.
+- The desktop window on Windows and Linux, Safari on a Mac, and Wayland. On a Mac the window opens, survives closing, stays a single copy, comes forward when a device asks, and quits cleanly. Real viewing through the app needs its owner to allow Screen Recording and Accessibility.
 - Signed installers, which need an Apple certificate and a Windows one.

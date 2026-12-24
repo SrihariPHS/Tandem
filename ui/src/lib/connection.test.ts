@@ -67,7 +67,7 @@ it("asks a struggling device to do less, and remembers", async () => {
     close() {}
   });
   const { c, s } = await start();
-  s.hear({ t: "state", permissions: { view: true }, displays: [], terminals: [] });
+  s.hear({ t: "state", screenAllowed: true, inputAllowed: true, permissions: { view: true }, displays: [], terminals: [] });
   c.watch({ maxEdge: 1920, fps: 60, kbps: 20_000 });
   await vi.advanceTimersByTimeAsync(10);
   pc.onconnectionstatechange();

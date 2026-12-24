@@ -279,14 +279,14 @@
     <div class="cover"><h1>Viewing is off</h1><p>Turn on <b>See the screen</b> for this device in Tandem on {name}.</p></div>
   {:else if connection.info && !connection.info.screenAllowed && connection.status === "ready"}
     <div class="cover">
-      {#if phone}<h1>{name} isn’t being shared</h1><p>On that phone, open Tandem, choose <b>This phone</b>, then <b>Start sharing</b>.</p>
+      {#if phone}<h1>{name} isn’t being shared</h1><p>On that phone, open Tandem, choose <b>This phone</b>, then <b>Start sharing</b>. This page will carry on after that.</p>
       {:else}<h1>{name} needs one more step</h1><p>Open Tandem on that computer and follow <b>Let Tandem show the screen</b>. This page will carry on after that.</p>{/if}
-      <button class="button" onclick={() => { connection.unwatch(); connection.watch(quality()); }}>Try again</button></div>
+    </div>
   {:else if waiting}
     <div class="wait" role="status"><span class="spin"></span>{waiting}</div>
   {/if}
 
-  {#if live && may?.control && !touch}
+  {#if live && showing && may?.control && !touch}
     <p class="look" role="status">You can look, but not touch yet. On {name}, open Tandem and follow <b>{phone ? "Let Tandem tap and type" : "Let Tandem use the mouse and keyboard"}</b>.</p>
   {/if}
   {#if toast && connection.status !== "ended"}<div class="toast" role="status">{toast}</div>{/if}

@@ -181,7 +181,8 @@ export class Connection {
 
   async #startView() {
     this.#dropView();
-    if (!this.info?.permissions.view) return;
+    // The host says when this changes, and that starts the picture.
+    if (!this.info?.permissions.view || !this.info.screenAllowed) return;
     const pc = new RTCPeerConnection();
     this.#pc = pc;
     const video = pc.addTransceiver("video", { direction: "recvonly" });
