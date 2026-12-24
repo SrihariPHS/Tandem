@@ -121,10 +121,32 @@ test("commands keep running through a lost connection and replay on return", { s
   two.ws.close(); other.ws.close();
 });
 
+const keptPicture = (p) => p.evaluate(() => {
+  const c = document.querySelector("canvas");
+  return !c.hidden && c.width > 64 && c.getContext("2d").getImageData(0, c.height / 2, c.width, 1).data.some((v, i) => i % 4 < 3 && v > 100);
+});
+
+// A machine that stalls or drops off the network closes nothing.
+test("a silent computer is noticed, and its last picture stays", { skip: process.platform === "win32" }, async () => {
+  const p = await connected();
+  process.kill(host.pid, "SIGSTOP");
+  const t = Date.now();
+  try {
+    await p.getByText("Reconnecting").waitFor({ timeout: 13000 });
+    console.log(`# noticed after ${Date.now() - t} ms`);
+    assert.ok(await keptPicture(p), "the last picture stays while reconnecting");
+  } finally {
+    process.kill(host.pid, "SIGCONT");
+  }
+  await live(p, 20000);
+});
+
 test("the phone comes back by itself when the computer restarts", async () => {
   const p = await connected();
   await host.stop("SIGKILL");
   await p.getByText("Reconnecting").waitFor({ timeout: 6000 });
+  const kept = await keptPicture(p);
+  assert.ok(kept, "the last picture stays while reconnecting");
   await host.start();
   const t = Date.now();
   await live(p, 20000);

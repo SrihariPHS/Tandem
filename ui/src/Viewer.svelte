@@ -82,7 +82,7 @@
 
   /** Keeps the last picture on screen while reconnecting instead of going black. */
   function freeze() {
-    if (!video.videoWidth || !showing) return;
+    if (!video?.videoWidth || !showing || stale) return;
     still.width = video.videoWidth;
     still.height = video.videoHeight;
     still.getContext("2d")!.drawImage(video, 0, 0);
@@ -91,8 +91,9 @@
 
   // Untracked: reacting to the connection's own state would start the picture twice.
   $effect(() => {
+    connection.beforeDrop = freeze;
     untrack(() => connection.watch(quality()));
-    return () => connection.unwatch();
+    return () => { connection.beforeDrop = undefined; connection.unwatch(); };
   });
   $effect(() => {
     bars(true);

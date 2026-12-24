@@ -32,6 +32,9 @@ export class Connection {
   clip = $state<string>();
   delay = $state<number>();
 
+  /** Called while the last picture can still be kept. */
+  beforeDrop: (() => void) | undefined;
+
   #ws: WebSocket | undefined;
   #pc: RTCPeerConnection | undefined;
   #keys: RTCDataChannel | undefined;
@@ -56,7 +59,8 @@ export class Connection {
     clearTimeout(this.#retry);
     this.#dropView();
     this.#ws?.close();
-    if (this.status !== "lost") this.status = "connecting";
+    if (this.status === "ready") this.status = "lost";
+    else if (this.status !== "lost") this.status = "connecting";
     const ws = new WebSocket(socketUrl(this.computer.addr));
     ws.binaryType = "arraybuffer";
     this.#ws = ws;
@@ -205,6 +209,7 @@ export class Connection {
     const pc = this.#pc;
     this.#pc = this.#keys = this.#moves = undefined;
     clearInterval(this.#pace);
+    if (pc) this.beforeDrop?.();
     pc?.close();
   }
 
