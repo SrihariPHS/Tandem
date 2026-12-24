@@ -58,8 +58,10 @@ fn main() {
             host.set_shell(Box::new(Login(app.handle().clone())));
             app.manage(host.clone());
             app.manage(tray(app.handle(), &host)?);
-            if first_run {
-                Login(app.handle().clone()).open_at_login(true);
+            let login = Login(app.handle().clone());
+            // Saved again each time, so opening at sign-in still works after the app is moved.
+            if first_run || (!cfg!(debug_assertions) && login.opens_at_login()) {
+                login.open_at_login(true);
             }
 
             let (handle, served) = (app.handle().clone(), host.clone());
@@ -84,6 +86,12 @@ fn main() {
         RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => open(app),
+        #[cfg(target_os = "macos")]
+        RunEvent::WindowEvent { label, event: tauri::WindowEvent::Destroyed, .. } => {
+            if app.webview_windows().keys().all(|other| *other == label) {
+                in_dock(app, false);
+            }
+        }
         _ => {
             let _ = app;
         }
@@ -113,7 +121,18 @@ async fn tokio_sleep(ms: u64) {
     let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(std::time::Duration::from_millis(ms))).await;
 }
 
+/// On a Mac, Tandem is in the Dock while it has a window and only in the menu bar otherwise.
+fn in_dock(app: &AppHandle, shown: bool) {
+    #[cfg(target_os = "macos")]
+    if let Err(e) = app.set_activation_policy(if shown { tauri::ActivationPolicy::Regular } else { tauri::ActivationPolicy::Accessory }) {
+        tracing::warn!("could not change the Dock icon: {e}");
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, shown);
+}
+
 fn show(app: &AppHandle) -> tauri::Result<()> {
+    in_dock(app, true);
     if let Some(w) = app.get_webview_window(WINDOW) {
         w.unminimize()?;
         w.show()?;
@@ -164,6 +183,7 @@ fn view(app: &AppHandle, asked: &tauri::Url) {
     tauri::async_runtime::spawn(async move {
         let app = handle.clone();
         let _ = handle.run_on_main_thread(move || {
+            in_dock(&app, true);
             let label = format!("view-{id}");
             if let Some(w) = app.get_webview_window(&label) {
                 let _ = w.unminimize().and_then(|()| w.set_focus());
