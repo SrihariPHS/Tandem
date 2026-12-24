@@ -1,31 +1,15 @@
-//! Mouse and keyboard. One thread owns the system connection; every session
+//! Mouse and keyboard on a computer. One thread owns the system connection; every session
 //! has a [`Hands`] that lets go of whatever it was holding when it ends, so a
 //! dropped connection can never leave a key or button stuck down.
 
+use super::Event;
 use crate::screen::Display;
 use enigo::{Axis, Button, Direction, Enigo, Keyboard, Mouse, Settings};
 use keycode::{KeyMap, KeyMapping, KeyMappingCode};
-use serde::Deserialize;
 use std::{
     collections::HashSet,
     sync::{OnceLock, mpsc},
 };
-
-/// Positions are fractions of the shared display, so the viewer never needs to
-/// know its real size or where it sits on the desk.
-#[derive(Clone, Debug, Deserialize, PartialEq)]
-#[serde(tag = "k", rename_all = "lowercase")]
-pub enum Event {
-    Move { x: f64, y: f64 },
-    Down { b: u8, x: f64, y: f64 },
-    Up { b: u8, x: f64, y: f64 },
-    /// Pixels, positive moving content up, as in a browser wheel event.
-    Scroll { dx: f64, dy: f64 },
-    /// A physical key by its W3C code, for shortcuts and special keys.
-    Key { c: String, d: bool },
-    /// Finished text from the phone's own keyboard, in any language.
-    Text { s: String },
-}
 
 #[derive(Debug)]
 enum Command {
@@ -217,7 +201,7 @@ impl Hands {
                 }
             }
             Event::Text { s } => {
-                let s: String = s.chars().filter(|c| !c.is_control()).take(4000).collect();
+                let s = super::printable(&s);
                 if !s.is_empty() {
                     self.send(Command::Text(s));
                 }

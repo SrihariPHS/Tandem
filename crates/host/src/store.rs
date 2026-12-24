@@ -31,6 +31,14 @@ impl Default for Permissions {
     }
 }
 
+impl Permissions {
+    /// A phone has no terminal to offer and no Downloads folder an app may write
+    /// to directly, so nobody can be given either.
+    fn possible(self) -> Self {
+        if cfg!(target_os = "android") { Self { commands: false, files: false, ..self } } else { self }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Grant {
@@ -169,7 +177,7 @@ impl Store {
             name: clean_name(name),
             token_hash: hash(&token),
             node,
-            permissions,
+            permissions: permissions.possible(),
             created: now(),
             last_seen: now(),
         };
@@ -194,7 +202,7 @@ impl Store {
     pub fn set_permissions(&self, id: &str, permissions: Permissions) -> Result<bool> {
         self.update(|d| match d.grants.iter_mut().find(|g| g.id == id) {
             Some(g) => {
-                g.permissions = permissions;
+                g.permissions = permissions.possible();
                 true
             }
             None => false,

@@ -1,3 +1,11 @@
 <resources>
     <string name="app_name">Tandem</string>
+    <string name="sharing_channel">Sharing this phone</string>
+    <string name="sharing_ready">This phone can be seen by devices you allowed</string>
+    <string name="sharing_nobody">Nobody is looking now</string>
+    <string name="sharing_seen">%1$s can see this screen</string>
+    <string name="sharing_stop_hint">Choose Stop sharing to end it</string>
+    <string name="sharing_stop">Stop sharing</string>
+    <string name="touch_summary">Lets devices you allowed use this phone</string>
+    <string name="touch_description">When you share this phone with Tandem, devices you have allowed can tap, swipe and type on it. Tandem never reads your screen through this setting. Switch it off here at any time.</string>
 </resources>

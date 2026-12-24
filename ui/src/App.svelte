@@ -3,7 +3,7 @@
   import Home from "./Home.svelte";
   import Pair from "./Pair.svelte";
   import Viewer from "./Viewer.svelte";
-  import { bars } from "./lib/native";
+  import { bars, share } from "./lib/native";
   import { paired } from "./lib/paired.svelte";
 
   bars(false);
@@ -18,12 +18,17 @@
   if (admin) sessionStorage.setItem("tandem.local", admin);
 
   const served = location.protocol === "http:";
-  type Screen = { at: "home" } | { at: "pair"; addr: string; code?: string } | { at: "view"; id: string };
+  type Screen = { at: "home" } | { at: "pair"; addr: string; code?: string } | { at: "view"; id: string } | { at: "share"; token: string };
   // A computer's own address opens straight onto that computer the first time.
   const start: Screen = served && (code || !paired.list.length) ? { at: "pair", addr: location.hostname, ...(code ? { code } : {}) } : { at: "home" };
   let screen = $state<Screen>(start);
   /** A new object each time, so opening the same computer again starts afresh. */
   const view = (id: string) => (screen = { at: "view", id });
+
+  async function shareThis() {
+    const token = await share();
+    if (token) go({ at: "share", token });
+  }
 
   // The phone's back gesture walks back through Tandem rather than leaving it.
   function go(next: Screen) {
@@ -36,6 +41,8 @@
 
 {#if admin}
   <Computer token={admin} />
+{:else if screen.at === "share"}
+  <Computer token={screen.token} onback={() => history.back()} />
 {:else if screen.at === "pair"}
   <Pair addr={screen.addr} code={screen.code} onpaired={view} onback={paired.list.length ? () => (screen = { at: "home" }) : undefined} />
 {:else if screen.at === "view"}
@@ -43,5 +50,5 @@
     <Viewer id={screen.id} onswitch={view} onhome={() => (screen = { at: "home" })} />
   {/key}
 {:else}
-  <Home onopen={(id) => go({ at: "view", id })} onpair={(addr, code) => go({ at: "pair", addr, ...(code ? { code } : {}) })} />
+  <Home onshare={shareThis} onopen={(id) => go({ at: "view", id })} onpair={(addr, code) => go({ at: "pair", addr, ...(code ? { code } : {}) })} />
 {/if}

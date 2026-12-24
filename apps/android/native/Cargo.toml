@@ -1,0 +1,23 @@
+[package]
+name = "tandem-android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "tandem"
+crate-type = ["cdylib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = { version = "0.15", default-features = false }
+anyhow = "1"
+jni = "0.21"
+libwebrtc = "0.5.2"
+tandem-host = { path = "../../../crates/host" }
+log = "0.4"
+tokio = { version = "1", features = ["rt-multi-thread"] }
+# With no subscriber of its own, everything goes to Android's log.
+tracing = { version = "0.1", features = ["log"] }
+
+[build-dependencies]
+webrtc-sys-build = "0.3.22"

@@ -77,4 +77,33 @@ mod platform {
     }
 }
 
+#[cfg(target_os = "android")]
+mod platform {
+    use crate::phone::phone;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    static WATCHED: AtomicU32 = AtomicU32::new(0);
+
+    pub struct Awake;
+    impl Awake {
+        pub fn new() -> Self {
+            if WATCHED.fetch_add(1, Ordering::SeqCst) == 0
+                && let Some(p) = phone()
+            {
+                p.awake(true);
+            }
+            Self
+        }
+    }
+    impl Drop for Awake {
+        fn drop(&mut self) {
+            if WATCHED.fetch_sub(1, Ordering::SeqCst) == 1
+                && let Some(p) = phone()
+            {
+                p.awake(false);
+            }
+        }
+    }
+}
+
 pub use platform::Awake;

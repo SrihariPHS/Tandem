@@ -95,7 +95,7 @@ fn refuse(status: StatusCode, code: &'static str, message: &str) -> Refused {
 
 fn failed(e: anyhow::Error) -> Refused {
     tracing::error!("{e:#}");
-    refuse(StatusCode::INTERNAL_SERVER_ERROR, "failed", "Something went wrong on the computer.")
+    refuse(StatusCode::INTERNAL_SERVER_ERROR, "failed", "Something went wrong on that device.")
 }
 
 type Answer<T = Json<Value>> = Result<T, Refused>;
@@ -177,7 +177,7 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
 
 fn authorise(host: &Host, caller: &Caller, token: Option<&str>) -> Answer<crate::store::Grant> {
     if !host.store.enabled() {
-        return Err(refuse(StatusCode::FORBIDDEN, "off", "Connections are switched off on this computer."));
+        return Err(refuse(StatusCode::FORBIDDEN, "off", "Connections are switched off on that device."));
     }
     token
         .and_then(|t| host.store.verify(t, caller.node_id()))
@@ -204,28 +204,28 @@ fn paired(host: &Host, grant: String, token: String) -> Json<Value> {
 
 async fn pair(State(host): State<Arc<Host>>, Extension(caller): Extension<Caller>, Json(body): Json<PairBody>) -> Answer {
     if !host.store.enabled() {
-        return Err(refuse(StatusCode::FORBIDDEN, "off", "Connections are switched off on this computer."));
+        return Err(refuse(StatusCode::FORBIDDEN, "off", "Connections are switched off on that device."));
     }
     // Tailscale's name for the device, not the one it claims for itself.
-    let name = caller.node.as_ref().map(|n| clean_name(&n.name)).unwrap_or_else(|| clean_name(&body.name));
+    let name = caller.node.as_ref().filter(|n| !n.name.is_empty()).map(|n| clean_name(&n.name)).unwrap_or_else(|| clean_name(&body.name));
     if let Some(code) = body.code {
         let Some(permissions) = host.pairing.redeem(&code) else {
             host.touch();
-            return Err(refuse(StatusCode::FORBIDDEN, "badCode", "That code did not work. Ask for a new one on the computer."));
+            return Err(refuse(StatusCode::FORBIDDEN, "badCode", "That code did not work. Ask for a new one on the device you’re connecting to."));
         };
         let (grant, token) = host.store.allow(&name, caller.node_id().map(Into::into), permissions).map_err(failed)?;
         host.touch();
         return Ok(paired(&host, grant.id, token));
     }
     let Some(node) = caller.node.filter(|n| n.same_owner) else {
-        return Err(refuse(StatusCode::FORBIDDEN, "needsCode", "Enter the code shown in Tandem on the computer."));
+        return Err(refuse(StatusCode::FORBIDDEN, "needsCode", "Enter the code shown in Tandem on the device you’re connecting to."));
     };
     match host.pairing.ask(&name, &node.node) {
         Ok(ticket) => {
             host.touch();
             Ok(Json(json!({"status": "waiting", "ticket": ticket})))
         }
-        Err(Refusal::CoolDown) => Err(refuse(StatusCode::TOO_MANY_REQUESTS, "denied", "The computer said no. You can ask again in a minute.")),
+        Err(Refusal::CoolDown) => Err(refuse(StatusCode::TOO_MANY_REQUESTS, "denied", "Someone there said no. You can ask again in a minute.")),
         Err(Refusal::Busy) => Err(refuse(StatusCode::TOO_MANY_REQUESTS, "busy", "Too many devices are asking at once. Try again soon.")),
     }
 }
@@ -286,7 +286,7 @@ async fn devices(State(host): State<Arc<Host>>, Extension(caller): Extension<Cal
     {
         return Ok(Json(json!({"devices": list})));
     }
-    let status = tailnet::status().await.map_err(|_| refuse(StatusCode::SERVICE_UNAVAILABLE, "tailscale", "Tailscale is not running on this computer."))?;
+    let status = tailnet::status().await.map_err(|_| refuse(StatusCode::SERVICE_UNAVAILABLE, "tailscale", "Tailscale is not running on that device."))?;
     let probes = status.peers.into_iter().map(async |p| {
         let tandem = if p.online { ask_hello(p.addr).await } else { None };
         json!({"name": tandem.as_ref().and_then(|t| t["name"].as_str()).unwrap_or(&p.name), "os": p.os, "addr": p.addr,
@@ -380,7 +380,7 @@ async fn admin_only(State(host): State<Arc<Host>>, Extension(caller): Extension<
     if is_admin(&host, &caller, request.headers()) {
         next.run(request).await
     } else {
-        refuse(StatusCode::FORBIDDEN, "local", "Change this in Tandem on the computer.").into_response()
+        refuse(StatusCode::FORBIDDEN, "local", "Change this in Tandem on the device itself.").into_response()
     }
 }
 

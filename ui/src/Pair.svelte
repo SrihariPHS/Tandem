@@ -9,6 +9,7 @@
   let digits = $state("");
   let problem = $state("");
   let abort: AbortController | undefined;
+  const kind = $derived(about?.os === "android" ? "phone" : "computer");
 
   async function find() {
     problem = "";
@@ -52,11 +53,11 @@
   <div class="middle">
     {#if !about}
       {#if problem}
-        <h1>This computer isn’t answering</h1>
+        <h1>This device isn’t answering</h1>
         <p class="soft">{problem}</p>
         <button class="button wide" onclick={find}>Try again</button>
       {:else}
-        <span class="spin" role="status" aria-label="Looking for the computer"></span>
+        <span class="spin" role="status" aria-label="Looking for the device"></span>
       {/if}
     {:else if step === "asking"}
       <h1>Now go to {about.name}</h1>
@@ -74,7 +75,7 @@
       <button class="link" onclick={() => { step = "start"; problem = ""; }}>I don’t have a code</button>
     {:else}
       <h1>Connect to {about.name}</h1>
-      <p class="soft">See and use this computer from here. Someone needs to say yes at the computer, just this once.</p>
+      <p class="soft">See and use this {kind} from here. Someone needs to say yes on the {kind}, just this once.</p>
       <button class="button wide" onclick={() => connect()}>Ask to connect</button>
       <button class="link" onclick={() => (step = "code")}>I have a code</button>
     {/if}

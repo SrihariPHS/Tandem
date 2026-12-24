@@ -29,6 +29,7 @@ try {
     await p.locator(".device").first().click();
     await live(p, 30000);
     const opened = Date.now() - t;
+    console.error(name, "opening:", (await p.evaluate(() => window.marks.map(([what, at], i, all) => `${what} ${at - all[0][1]}`))).join(", "), "picture", opened);
     await sleep(6000);
     const r = await p.evaluate(async () => {
       const v = document.querySelector("video"), delays = [], stats = async () => [...(await window.pcs.at(-1).getStats()).values()].find((s) => s.type === "inbound-rtp" && s.kind === "video");

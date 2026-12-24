@@ -1,5 +1,6 @@
 package com.srihari.tandem.app
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ClipData
@@ -8,9 +9,12 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.net.Network
+import android.media.projection.MediaProjectionConfig
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowInsets
@@ -108,7 +112,7 @@ class MainActivity : Activity() {
                 if (main) message.data?.let { handle(JSONObject(it), reply) }
             }
         }
-        web.setOnApplyWindowInsetsListener { _, insets -> covered = insets; tellInsets(); WindowInsets.CONSUMED.takeIf { Build.VERSION.SDK_INT >= 30 } ?: insets.consumeSystemWindowInsets() }
+        web.setOnApplyWindowInsetsListener { _, insets -> covered = insets; tellInsets(); @Suppress("DEPRECATION") if (Build.VERSION.SDK_INT >= 30) WindowInsets.CONSUMED else insets.consumeSystemWindowInsets() }
         setContentView(web)
         if (state == null || web.restoreState(state) == null) web.loadUrl("https://$HOST/index.html")
     }
@@ -142,6 +146,7 @@ class MainActivity : Activity() {
             "awake" -> if (ask.optBoolean("on")) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             "bars" -> { bars(ask.optBoolean("dark")); tellInsets() }
             "tap" -> web.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            "share" -> answer(reply, runCatching { Native.start(filesDir.resolve("host").path, deviceName(), Phone(applicationContext)) }.getOrDefault(""))
             "copy" -> getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Tandem", ask.optString("text")))
         }
     }
@@ -154,6 +159,7 @@ class MainActivity : Activity() {
             val both = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
             window.insetsController?.setSystemBarsAppearance(if (darkIcons) both else 0, both)
         } else {
+            @Suppress("DEPRECATION")
             val both = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
             @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility = window.decorView.systemUiVisibility.let { if (darkIcons) it or both else it and both.inv() }
@@ -163,8 +169,34 @@ class MainActivity : Activity() {
     @SuppressLint("RequiresFeature") // Only called for a message that arrived this way.
     private fun answer(reply: JavaScriptReplyProxy, text: String) = reply.postMessage(text)
 
+    private fun deviceName() = Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL
+
+    /** The setup page asked to show the screen. Android puts the question itself, every time. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action != SHARE || ShareService.current != null) return
+        if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), SHARING)
+        else askToShare()
+    }
+
+    override fun onRequestPermissionsResult(request: Int, permissions: Array<out String>, results: IntArray) {
+        // Either answer is fine: without it Android still marks the status bar.
+        if (request == SHARING) askToShare()
+    }
+
+    private fun askToShare() {
+        val manager = getSystemService(MediaProjectionManager::class.java)
+        // The whole phone: offering a single app would only confuse the question.
+        val question = if (Build.VERSION.SDK_INT >= 34) manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay()) else manager.createScreenCaptureIntent()
+        @Suppress("DEPRECATION") // The replacement needs a much larger library.
+        startActivityForResult(question, SHARING)
+    }
+
     @Deprecated("The replacement needs a much larger library.")
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
+        if (request == SHARING && result == RESULT_OK && data != null) {
+            startForegroundService(Intent(this, ShareService::class.java).putExtra(ShareService.CONSENT, data))
+        }
         if (request != FILES) return
         chosen?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data))
         chosen = null
@@ -189,10 +221,12 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    private companion object {
+    companion object {
+        const val SHARE = "com.srihari.tandem.app.SHARE"
         /** ".invalid" can never be a real website. */
-        const val HOST = "app.tandem.invalid"
-        const val FILES = 1
-        const val POLICY = "default-src 'self'; connect-src http://*:48800 ws://*:48800; img-src 'self' data: blob:; media-src blob:; style-src 'self' 'unsafe-inline'; base-uri 'none'"
+        private const val HOST = "app.tandem.invalid"
+        private const val FILES = 1
+        private const val SHARING = 2
+        private const val POLICY = "default-src 'self'; connect-src http://*:48800 ws://*:48800; img-src 'self' data: blob:; media-src blob:; style-src 'self' 'unsafe-inline'; base-uri 'none'"
     }
 }

@@ -65,9 +65,20 @@ export async function phone(b, landscape = false) {
   await p.addInitScript(() => {
     const O = RTCPeerConnection;
     window.pcs = [];
-    window.RTCPeerConnection = class extends O { constructor(...a) { super(...a); window.pcs.push(this); } };
+    // When each step of opening happened, to show where time goes.
+    window.marks = [];
+    const mark = (what) => window.marks.push([what, Math.round(performance.now())]);
+    addEventListener("click", () => { window.marks = []; mark("tap"); }, true);
+    window.RTCPeerConnection = class extends O {
+      constructor(...a) {
+        super(...a);
+        window.pcs.push(this);
+        this.addEventListener("connectionstatechange", () => mark(this.connectionState));
+        this.addEventListener("track", (e) => e.track.addEventListener("unmute", () => mark("video arriving")));
+      }
+    };
     const S = WebSocket;
-    window.WebSocket = class extends S { constructor(...a) { super(...a); window.socket = this; } };
+    window.WebSocket = class extends S { constructor(...a) { super(...a); window.socket = this; this.addEventListener("open", () => mark("socket")); this.addEventListener("message", (e) => typeof e.data === "string" && ["hello", "answer"].includes(JSON.parse(e.data).t) && mark(JSON.parse(e.data).t)); } };
     window.hostStats = () => new Promise((r) => {
       const ws = window.socket;
       const f = (e) => { const m = typeof e.data === "string" && JSON.parse(e.data); if (m?.t === "stats") { ws.removeEventListener("message", f); r(m); } };

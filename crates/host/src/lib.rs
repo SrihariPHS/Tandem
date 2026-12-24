@@ -4,6 +4,8 @@ mod awake;
 mod clipboard;
 pub mod input;
 pub mod pairing;
+#[cfg(target_os = "android")]
+pub mod phone;
 pub mod screen;
 pub mod server;
 pub mod session;

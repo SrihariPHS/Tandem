@@ -10,15 +10,16 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "2.0.0"
+        ndk { abiFilters += "arm64-v8a" }
     }
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "keep.pro")
         }
     }
-    lint { warningsAsErrors = true; abortOnError = true; disable += listOf("GradleDependency", "AndroidGradlePluginVersion", "OldTargetApi", "NewerVersionAvailable") }
+    lint { warningsAsErrors = true; abortOnError = true; disable += listOf("ChromeOsAbiSupport", "GradleDependency", "AndroidGradlePluginVersion", "OldTargetApi", "NewerVersionAvailable") }
 }
 
 // The interface is built once, in ui/, and copied in.
@@ -35,7 +36,11 @@ abstract class CopyInterface : DefaultTask() {
 val web = tasks.register<CopyInterface>("copyInterface") { from = layout.settingsDirectory.dir("../../ui/dist") }
 androidComponents.onVariants { it.sources.assets?.addGeneratedSourceDirectory(web, CopyInterface::into) }
 
+// The host, built by apps/android/build-native.sh, with the Java half of WebRTC that belongs to it.
+android.sourceSets["main"].jniLibs.directories.add("../native/out/jni")
+
 dependencies {
+    implementation(files("../native/out/libwebrtc.jar"))
     implementation("androidx.webkit:webkit:1.18.0")
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 }

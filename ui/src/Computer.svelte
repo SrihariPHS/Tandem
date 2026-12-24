@@ -3,7 +3,7 @@
   import { call } from "./lib/api";
   import type { Permissions } from "./lib/types";
 
-  let { token }: { token: string } = $props();
+  let { token, onback }: { token: string; onback?: () => void } = $props();
 
   interface Device { id: string; name: string; permissions: Permissions; lastSeen: number }
   interface State {
@@ -46,13 +46,19 @@
   const ready = $derived(now && now.tailscale === "ok" && (skipped || (now.screenAllowed && now.inputAllowed)));
   /** The one thing to do next. Later steps wait their turn. */
   const step = $derived(!now ? 0 : now.tailscale !== "ok" ? 1 : !now.screenAllowed ? 2 : 3);
-  const options: [keyof Permissions, string, string][] = [
+  const android = $derived(now?.os === "android");
+  const it = $derived(android ? "phone" : "computer");
+  const options = $derived<[keyof Permissions, string, string][]>(android ? [
+    ["view", "See the screen", ""],
+    ["control", "Tap and type", ""],
+    ["clipboard", "Copy text to this phone", ""],
+  ] : [
     ["view", "See the screen", ""],
     ["control", "Use the mouse and keyboard", ""],
     ["commands", "Run commands", "Opens a terminal with your full access to this computer."],
     ["clipboard", "Copy and paste", "Can read what you’ve copied on this computer."],
     ["files", "Send files here", "They arrive in Downloads."],
-  ];
+  ]);
   const minutes = (t: number) => {
     const m = Math.round((Date.now() / 1000 - t) / 60);
     return m < 2 ? "just now" : m < 60 ? `${m} minutes ago` : m < 2880 ? `${Math.round(m / 60)} hours ago` : `${Math.round(m / 1440)} days ago`;
@@ -60,14 +66,15 @@
 </script>
 
 <main class="page">
+  {#if onback}<button class="link back" onclick={onback}>Back to your devices</button>{/if}
   {#if !now}
     <p class="soft">{lost ? "Tandem isn’t running. Open it again to continue." : "Starting"}</p>
   {:else}
     {#each now.requests as r (r.id)}
       <section class="ask" aria-live="assertive">
-        <h1>Let {r.name} use this computer?</h1>
-        <p>It will be able to see this screen and use the mouse and keyboard, even when you’re away. Only allow a device you know.</p>
-        <label class="switch"><span>Also let it run commands</span><input type="checkbox" role="switch" bind:checked={commands} /></label>
+        <h1>Let {r.name} use this {it}?</h1>
+        <p>It will be able to see this screen and {android ? "tap and type on it" : "use the mouse and keyboard"}, even when you’re away. Only allow a device you know.</p>
+        {#if !android}<label class="switch"><span>Also let it run commands</span><input type="checkbox" role="switch" bind:checked={commands} /></label>{/if}
         <div class="pair">
           <button class="button quiet" onclick={() => act({ do: "deny", request: r.id })}>Don’t allow</button>
           <button class="button" onclick={() => { act({ do: "allow", request: r.id, permissions: { view: true, control: true, commands, clipboard: false, files: false } }); commands = false; }}>Allow</button>
@@ -85,15 +92,15 @@
     {#if now.requests.length}
       <!-- A question about access deserves the whole window. -->
     {:else if !ready}
-      <h1>Let’s get this computer ready</h1>
+      <h1>Let’s get this {it} ready</h1>
       <ol>
         <li class={{ done: now.tailscale === "ok", later: false }}>
           <h2>Turn on Tailscale</h2>
           {#if now.tailscale !== "ok"}
             <p class="soft">
-              {#if now.tailscale === "notInstalled"}Tailscale is a free app that connects your own devices privately. Install it here and on your phone, and sign in to both with the same account.
-              {:else if now.tailscale === "signedOut"}Open Tailscale and sign in with the same account as your phone.
-              {:else if now.tailscale === "stopped"}Open Tailscale and switch it on.
+              {#if now.tailscale === "notInstalled"}Tailscale is a free app that connects your own devices privately. Install it here and on your {android ? "other device" : "phone"}, and sign in to both with the same account.
+              {:else if now.tailscale === "signedOut"}Open Tailscale and sign in with the same account as your {android ? "other device" : "phone"}.
+              {:else if now.tailscale === "stopped"}{android ? "Install or open Tailscale and switch it on, using the same account as your other device." : "Open Tailscale and switch it on."}
               {:else}Checking{/if}
             </p>
             {#if now.tailscale === "notInstalled"}<a class="button" href="https://tailscale.com/download" target="_blank" rel="noreferrer">Get Tailscale</a>{/if}
@@ -102,14 +109,14 @@
         <li class={{ done: now.screenAllowed, later: step < 2 }}>
           <h2>Let Tandem show the screen</h2>
           {#if step === 2}
-            <p class="soft">{now.os === "macos" ? "Your Mac will ask. Switch on Tandem in the list that opens, then choose Quit & Reopen." : "Sign in to the desktop on this computer, then open Tandem there."}</p>
-            {#if now.os === "macos"}<button class="button" onclick={() => act({ do: "askScreen" })}>Open the setting</button>{/if}
+            <p class="soft">{android ? "Android asks every time you start sharing, and shows a notice until you stop." : now.os === "macos" ? "Your Mac will ask. Switch on Tandem in the list that opens, then choose Quit & Reopen." : "Sign in to the desktop on this computer, then open Tandem there."}</p>
+            {#if android || now.os === "macos"}<button class="button" onclick={() => act({ do: "askScreen" })}>{android ? "Start sharing" : "Open the setting"}</button>{/if}
           {/if}
         </li>
         <li class={{ done: now.inputAllowed, later: step < 3 }}>
-          <h2>Let Tandem use the mouse and keyboard</h2>
+          <h2>{android ? "Let Tandem tap and type" : "Let Tandem use the mouse and keyboard"}</h2>
           {#if step === 3}
-            <p class="soft">Switch on Tandem in the list that opens. Without this, your phone can look but not touch.</p>
+            <p class="soft">{android ? "In the list that opens, choose Tandem and switch it on. Without this, others can look but not touch." : "Switch on Tandem in the list that opens. Without this, your phone can look but not touch."}</p>
             <button class="button" onclick={() => act({ do: "askInput" })}>Open the setting</button>
           {/if}
         </li>
@@ -119,7 +126,7 @@
       {#if !viewing.length}
         <header>
           <h1>{now.enabled ? `${now.name} is ready` : "Connections are off"}</h1>
-          <p class="soft">{!now.enabled ? "Nobody can connect until you turn this back on." : now.devices.length ? "Nobody is viewing this screen." : "Add your phone to see and use this computer from anywhere."}</p>
+          <p class="soft">{!now.enabled ? "Nobody can connect until you turn this back on." : now.devices.length ? "Nobody is viewing this screen." : android ? "Add a computer or another phone to use this one from it." : "Add your phone to see and use this computer from anywhere."}</p>
         </header>
       {/if}
 
@@ -127,10 +134,10 @@
         {#if now.code}
           <section class="code">
             <!-- Our own server draws this from a fresh random code. -->
-            <div class="qr" role="img" aria-label="Square code to scan with your phone">{@html now.code.qr}</div>
+            <div class="qr" role="img" aria-label="Square code to scan with the other device">{@html now.code.qr}</div>
             <div>
-              <h2>Point your phone’s camera here</h2>
-              <p class="soft">Tailscale needs to be on. No camera? Open <b class="plain">{now.address}:48800</b> on your phone and enter</p>
+              <h2>{android ? "On the other device" : "Point your phone’s camera here"}</h2>
+              <p class="soft">{android ? "In a web browser, open" : "Tailscale needs to be on. No camera? Open"} <b class="plain">{now.address}:48800</b> {android ? "" : "on your phone "}and enter</p>
               <p class="digits" aria-label={[...now.code.digits].join(" ")}>{now.code.digits.slice(0, 3)} {now.code.digits.slice(3)}</p>
               <button class="link" onclick={() => act({ do: "cancelCode" })}>Cancel</button>
             </div>
@@ -173,6 +180,7 @@
 
 <style>
   main { display: grid; gap: 1.5rem; }
+  .back { justify-self: start; }
   header, section { display: grid; gap: 0.6rem; }
   section { gap: 0.9rem; }
   .ask, .code { background: var(--surface); padding: 1.4rem; border-radius: 24px; }

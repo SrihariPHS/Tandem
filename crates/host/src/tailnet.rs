@@ -2,16 +2,12 @@
 //! who is on the other end of a connection. Uses the installed Tailscale CLI,
 //! so Tandem never holds a Tailscale credential.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     net::{IpAddr, SocketAddr},
-    path::PathBuf,
-    process::Stdio,
-    time::Duration,
 };
-use tokio::process::Command;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Identity {
@@ -98,38 +94,76 @@ pub fn is_tailnet(ip: IpAddr) -> bool {
     }
 }
 
-fn cli() -> Option<PathBuf> {
-    let known: &[&str] = if cfg!(target_os = "macos") {
-        &["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale"]
-    } else if cfg!(windows) {
-        &[r"C:\Program Files\Tailscale\tailscale.exe"]
-    } else {
-        &["/usr/bin/tailscale", "/usr/local/bin/tailscale", "/usr/sbin/tailscale", "/snap/bin/tailscale", "/run/current-system/sw/bin/tailscale"]
-    };
-    known.iter().map(PathBuf::from).find(|p| p.exists())
-}
+#[cfg(not(target_os = "android"))]
+pub use daemon::{status, whois};
+#[cfg(not(target_os = "android"))]
+mod daemon {
+    use super::*;
+    use anyhow::bail;
+    use std::{path::PathBuf, process::Stdio, time::Duration};
+    use tokio::process::Command;
 
-async fn run(args: &[&str]) -> Result<Vec<u8>> {
-    let cli = cli().context("Tailscale is not installed")?;
-    let mut cmd = Command::new(cli);
-    cmd.args(args).env("TAILSCALE_BE_CLI", "1").stdin(Stdio::null()).kill_on_drop(true);
-    #[cfg(windows)]
-    cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    let out = tokio::time::timeout(Duration::from_secs(5), cmd.output()).await.context("Tailscale did not answer")??;
-    if !out.status.success() && out.stdout.is_empty() {
-        bail!("Tailscale: {}", String::from_utf8_lossy(&out.stderr).trim());
+    fn cli() -> Option<PathBuf> {
+        let known: &[&str] = if cfg!(target_os = "macos") {
+            &["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale"]
+        } else if cfg!(windows) {
+            &[r"C:\Program Files\Tailscale\tailscale.exe"]
+        } else {
+            &["/usr/bin/tailscale", "/usr/local/bin/tailscale", "/usr/sbin/tailscale", "/snap/bin/tailscale", "/run/current-system/sw/bin/tailscale"]
+        };
+        known.iter().map(PathBuf::from).find(|p| p.exists())
     }
-    Ok(out.stdout)
-}
 
-pub async fn status() -> Result<Status, Problem> {
-    if cli().is_none() {
-        return Err(Problem::NotInstalled);
+    async fn run(args: &[&str]) -> Result<Vec<u8>> {
+        let cli = cli().context("Tailscale is not installed")?;
+        let mut cmd = Command::new(cli);
+        cmd.args(args).env("TAILSCALE_BE_CLI", "1").stdin(Stdio::null()).kill_on_drop(true);
+        #[cfg(windows)]
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        let out = tokio::time::timeout(Duration::from_secs(5), cmd.output()).await.context("Tailscale did not answer")??;
+        if !out.status.success() && out.stdout.is_empty() {
+            bail!("Tailscale: {}", String::from_utf8_lossy(&out.stderr).trim());
+        }
+        Ok(out.stdout)
     }
-    let raw = run(&["status", "--json"]).await.map_err(|_| Problem::Stopped)?;
-    parse_status(&raw)
+
+    pub async fn status() -> Result<Status, Problem> {
+        if cli().is_none() {
+            return Err(Problem::NotInstalled);
+        }
+        let raw = run(&["status", "--json"]).await.map_err(|_| Problem::Stopped)?;
+        parse_status(&raw)
+    }
+
+    /// Asks the local Tailscale daemon who owns this connection. WireGuard has
+    /// already authenticated the address; nothing the client says is involved.
+    pub async fn whois(peer: SocketAddr, my_user: u64) -> Result<Identity> {
+        let raw = run(&["whois", "--json", &peer.to_string()]).await?;
+        parse_whois(&raw, my_user)
+    }
 }
 
+#[cfg(target_os = "android")]
+pub use sandboxed::{status, whois};
+/// Android keeps apps apart, so Tailscale's app cannot be asked anything. What
+/// remains is enough: only its tunnel delivers these addresses, and each belongs
+/// to one device. Nobody counts as the owner, so every new device needs a code.
+#[cfg(target_os = "android")]
+mod sandboxed {
+    use super::*;
+
+    pub async fn status() -> Result<Status, Problem> {
+        let mut addrs: Vec<IpAddr> = if_addrs::get_if_addrs().map_err(|_| Problem::Stopped)?.into_iter().map(|i| i.ip()).filter(|ip| is_tailnet(*ip)).collect();
+        addrs.sort_by_key(|ip| ip.is_ipv6());
+        if addrs.is_empty() { Err(Problem::Stopped) } else { Ok(Status { addrs, user: 0, peers: vec![] }) }
+    }
+
+    pub async fn whois(peer: SocketAddr, _: u64) -> Result<Identity> {
+        Ok(Identity { node: format!("address:{}", peer.ip()), name: String::new(), same_owner: false })
+    }
+}
+
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn parse_status(raw: &[u8]) -> Result<Status, Problem> {
     let raw: RawStatus = serde_json::from_slice(raw).map_err(|_| Problem::Stopped)?;
     match raw.backend_state.as_str() {
@@ -155,13 +189,7 @@ fn parse_status(raw: &[u8]) -> Result<Status, Problem> {
     Ok(Status { addrs: me.ips.unwrap_or_default(), user: me.user_id, peers })
 }
 
-/// Asks the local Tailscale daemon who owns this connection. WireGuard has
-/// already authenticated the address; nothing the client says is involved.
-pub async fn whois(peer: SocketAddr, my_user: u64) -> Result<Identity> {
-    let raw = run(&["whois", "--json", &peer.to_string()]).await?;
-    parse_whois(&raw, my_user)
-}
-
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn parse_whois(raw: &[u8], my_user: u64) -> Result<Identity> {
     let who: RawWhois = serde_json::from_slice(raw).context("unknown Tailscale device")?;
     let tagged = who.node.tags.is_some_and(|t| !t.is_empty());

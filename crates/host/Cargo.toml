@@ -19,11 +19,8 @@ test-screen = []
 anyhow = "1"
 axum = { version = "0.8", features = ["ws"] }
 base64 = "0.22"
-arboard = { version = "3", default-features = false }
 futures-util = "0.3"
 getrandom = "0.3"
-keycode = "1"
-enigo = { version = "0.6", default-features = false, features = ["x11rb", "wayland"] }
 hostname = "0.4"
 libwebrtc = "0.5.2"
 mime_guess = "2"
@@ -56,7 +53,15 @@ objc2-application-services = { version = "0.3", features = ["AXUIElement", "HISe
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_System_Power"] }
 
-[target.'cfg(not(target_os = "macos"))'.dependencies]
+[target.'cfg(not(target_os = "android"))'.dependencies]
+arboard = { version = "3", default-features = false }
+enigo = { version = "0.6", default-features = false, features = ["x11rb", "wayland"] }
+keycode = "1"
+
+[target.'cfg(target_os = "android")'.dependencies]
+if-addrs = "0.13"
+
+[target.'cfg(not(any(target_os = "macos", target_os = "android")))'.dependencies]
 display-info = "0.5"
 
 [target.'cfg(target_os = "linux")'.dependencies]

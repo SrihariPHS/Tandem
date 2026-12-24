@@ -2,7 +2,8 @@ import type { InputEvent } from "./types";
 
 export interface Size { width: number; height: number }
 export interface View { zoom: number; x: number; y: number }
-export type Mode = "touch" | "trackpad";
+/** "direct" passes one finger straight through, for a screen made to be touched. */
+export type Mode = "touch" | "trackpad" | "direct";
 
 const TAP_MOVE = 10;
 const TAP_TIME = 350;
@@ -79,7 +80,12 @@ export class Gestures {
       // Tap, then press again and move: the trackpad way to drag.
       if (this.mode === "trackpad" && now - this.#lastTap < 280) this.#held = true;
       else this.#timer = setTimeout(() => this.#hold(), HOLD_TIME);
-      if (this.mode === "touch") this.cursor = this.at(x, y);
+      if (this.mode !== "trackpad") this.cursor = this.at(x, y);
+      if (this.mode === "direct") {
+        clearTimeout(this.#timer);
+        this.#dragging = true;
+        this.#button("down", 0);
+      }
     }
     this.#fingers.set(id, { id, x, y, startX: x, startY: y });
     this.#most = Math.max(this.#most, this.#fingers.size);
@@ -117,6 +123,11 @@ export class Gestures {
   }
 
   #single(x: number, y: number, dx: number, dy: number) {
+    if (this.mode === "direct") {
+      this.cursor = this.at(x, y);
+      if (this.#dragging) this.send({ k: "move", ...this.cursor });
+      return;
+    }
     const drag = this.#held;
     if (drag && !this.#dragging) {
       this.#dragging = true;
@@ -158,7 +169,8 @@ export class Gestures {
     const before = Math.hypot(f.x - other.x, f.y - other.y), after = Math.hypot(x - other.x, y - other.y);
     if (before > 20 && Math.abs(after - before) > 0.5) this.zoomAt((x + other.x) / 2, (y + other.y) / 2, after / before);
     // The midpoint moves half as far as either finger.
-    this.#scroll((x - f.x) / 2, (y - f.y) / 2);
+    if (this.mode === "direct") this.setView({ ...this.view, x: this.view.x + (x - f.x) / 2, y: this.view.y + (y - f.y) / 2 });
+    else this.#scroll((x - f.x) / 2, (y - f.y) / 2);
   }
 
   up(id: number, now = performance.now()) {
@@ -166,6 +178,7 @@ export class Gestures {
     clearTimeout(this.#timer);
     const quick = now - this.#started < TAP_TIME;
     if (this.#dragging) this.#endDrag();
+    else if (this.mode === "direct") return;
     else if (!this.#moved && this.#most === 2 && quick) this.#click(2);
     else if (!this.#moved && this.#most === 1) {
       const again = this.mode === "trackpad" && now - this.#lastTap < 600 && quick;

@@ -3,6 +3,27 @@ import { Gestures, clampView, layout } from "./gestures";
 import { eventsFor, terminalBytes, textChange } from "./keys";
 import type { InputEvent } from "./types";
 
+describe("touching a phone", () => {
+  const start = () => {
+    const sent: InputEvent[] = [];
+    const g = new Gestures((e) => sent.push(e), () => {});
+    Object.assign(g, { mode: "direct", box: { width: 100, height: 200 }, picture: { width: 100, height: 200 } });
+    return { g, sent, kinds: () => sent.map((e) => e.k) };
+  };
+  it("passes one finger straight through", () => {
+    const { g, sent, kinds } = start();
+    g.down(1, 50, 150); g.move(1, 50, 100); g.move(1, 50, 50); g.up(1);
+    expect(kinds()).toEqual(["down", "move", "move", "up"]);
+    expect(sent.at(-1)).toMatchObject({ x: 0.5, y: 0.25 });
+  });
+  it("lifts that finger when a second one starts to zoom", () => {
+    const { g, kinds } = start();
+    g.down(1, 40, 100); g.down(2, 70, 100); g.move(2, 90, 100); g.up(2); g.up(1);
+    expect(kinds()).toEqual(["down", "up"]);
+    expect(g.view.zoom).toBeGreaterThan(1);
+  });
+});
+
 describe("typing", () => {
   it("follows autocorrect replacing a word", () => {
     expect(textChange("teh", "the ")).toEqual({ erase: 2, insert: "he " });

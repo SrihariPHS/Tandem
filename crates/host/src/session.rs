@@ -116,6 +116,13 @@ struct Runner {
     view: Option<View>,
     attached: HashMap<u32, AbortOnDropHandle<()>>,
     loopback: bool,
+    /// What the viewer was last told about seeing and touching the screen.
+    told: (bool, bool),
+}
+
+/// Whether the system itself lets Tandem show the screen, and touch it.
+fn allowed() -> (bool, bool) {
+    (screen::allowed(), crate::input::allowed())
 }
 
 /// The address in an ICE candidate line, if it is a plain IP.
@@ -146,15 +153,16 @@ impl Runner {
         pick(&self.permissions.read())
     }
 
-    fn state(&self) {
+    fn state(&mut self) {
+        self.told = allowed();
         let p = *self.permissions.read();
         self.say(json!({
             "t": "state",
             "permissions": p,
             "displays": if p.view { screen::displays() } else { vec![] },
             "terminals": if p.commands { self.host.terminals.list(&self.grant) } else { vec![] },
-            "screenAllowed": screen::allowed(),
-            "inputAllowed": crate::input::allowed(),
+            "screenAllowed": self.told.0,
+            "inputAllowed": self.told.1,
         }));
     }
 
@@ -181,14 +189,14 @@ impl Runner {
         }
         self.hide();
         if !screen::allowed() {
-            anyhow::bail!("Screen recording is switched off for Tandem on this computer.");
+            anyhow::bail!("Screen recording is switched off for Tandem on that device.");
         }
         let displays = screen::displays();
         let chosen = display
             .and_then(|id| displays.iter().find(|d| d.id == id))
             .or_else(|| displays.iter().find(|d| d.primary))
             .or(displays.first())
-            .context("This computer has no display to show.")?
+            .context("That computer has no display to show.")?
             .clone();
         let limits = Limits { max_edge: max_edge.clamp(320, 7680), fps: fps.clamp(5, 120) };
 
@@ -319,7 +327,7 @@ impl Runner {
 
     async fn handle(&mut self, message: ClientMessage) -> Result<()> {
         use ClientMessage::*;
-        let denied = |what: &str| anyhow::anyhow!("{what} is not allowed for this device. Change it in Tandem on the computer.");
+        let denied = |what: &str| anyhow::anyhow!("{what} is not allowed for this device. Change it in Tandem on the other device.");
         match message {
             View { sdp, display, max_edge, fps } => {
                 if !self.may(|p| p.view) {
@@ -434,15 +442,27 @@ impl Runner {
                     self.say(report);
                 }
             }
-            Ping { n } => self.say(json!({"t": "pong", "n": n})),
+            Ping { n } => {
+                self.say(json!({"t": "pong", "n": n}));
+                self.recheck();
+            }
         }
         Ok(())
+    }
+
+    /// Computers do not say when their owner changes a system permission, so look now and then.
+    fn recheck(&mut self) {
+        if self.told != allowed() {
+            self.state();
+        }
     }
 
     /// Someone changed what this device may do. Returns false when it may do nothing.
     fn permissions_changed(&mut self) -> bool {
         let Some(grant) = self.host.store.grant(&self.grant).filter(|_| self.host.store.enabled()) else { return false };
-        if *self.permissions.read() != grant.permissions {
+        if *self.permissions.read() == grant.permissions {
+            self.recheck();
+        } else {
             *self.permissions.write() = grant.permissions;
             if !grant.permissions.view {
                 self.hide();
@@ -479,21 +499,31 @@ fn realistic_h264(sdp: &str) -> String {
 }
 
 async fn answer(pc: &PeerConnection, offer: &str, loopback: bool) -> Result<String> {
-    let offer = SessionDescription::parse(&prefer_h264(&realistic_h264(&scrub(offer, loopback))), SdpType::Offer).context("The viewer sent an unreadable offer")?;
+    let offer = SessionDescription::parse(&prefer_h264(&realistic_h264(&scrub(offer, loopback)), encodes_h264()), SdpType::Offer).context("The viewer sent an unreadable offer")?;
     pc.set_remote_description(offer).await?;
     let answer = pc.create_answer(AnswerOptions::default()).await?;
     pc.set_local_description(answer.clone()).await?;
     Ok(scrub(&answer.to_string(), loopback))
 }
 
+/// WebRTC offers H.264 on every Android phone, including the few that lack a
+/// chip for it, and then sends nothing.
+fn encodes_h264() -> bool {
+    #[cfg(target_os = "android")]
+    return crate::phone::phone().is_some_and(|p| p.encodes_h264());
+    #[cfg(not(target_os = "android"))]
+    true
+}
+
 /// Puts H.264 first in the viewer's offer, best profile leading. Every phone
 /// decodes it in hardware, which is what saves its battery, but the sender
 /// follows the offer's order and browsers list software VP8 first.
-fn prefer_h264(sdp: &str) -> String {
+fn prefer_h264(sdp: &str, encodes: bool) -> String {
     let rank = |payload: &str| {
         let is_h264 = sdp.lines().any(|l| l.strip_prefix("a=rtpmap:").and_then(|l| l.strip_prefix(payload)).is_some_and(|l| l.starts_with(" H264/")));
         let settings = sdp.lines().find_map(|l| l.strip_prefix("a=fmtp:")?.strip_prefix(payload)?.strip_prefix(' ')).unwrap_or_default();
         match (is_h264 && settings.contains("packetization-mode=1"), settings) {
+            _ if is_h264 && !encodes => 3,
             (true, s) if s.contains("profile-level-id=640c") => 0,
             (true, s) if s.contains("profile-level-id=42e0") => 1,
             _ => 2,
@@ -558,6 +588,7 @@ pub async fn run(host: Arc<Host>, socket: WebSocket, grant: crate::store::Grant,
         view: None,
         attached: HashMap::new(),
         loopback,
+        told: (false, false),
     };
     runner.say(json!({"t": "hello", "id": host.store.id(), "name": host.store.name(), "os": std::env::consts::OS}));
     runner.state();
@@ -607,8 +638,10 @@ mod tests {
     #[test]
     fn hardware_video_goes_first() {
         let offer = "m=audio 9 X 1 2\r\nm=video 9 UDP 96 102 108 118\r\na=rtpmap:96 VP8/90000\r\na=rtpmap:102 H264/90000\r\na=fmtp:102 packetization-mode=0;profile-level-id=42e034\r\na=rtpmap:108 H264/90000\r\na=fmtp:108 packetization-mode=1;profile-level-id=42e034\r\na=rtpmap:118 H264/90000\r\na=fmtp:118 packetization-mode=1;profile-level-id=640c34\r\n";
-        let out = prefer_h264(offer);
+        let out = prefer_h264(offer, true);
         assert!(out.starts_with("m=audio 9 X 1 2\r\nm=video 9 UDP 118 108 96 102\r\n"), "{out}");
+        // A phone that cannot make it falls back to what it can.
+        assert!(prefer_h264(offer, false).contains("m=video 9 UDP 96 102 108 118\r\n"));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/host", "apps/desktop"]
+members = ["crates/host", "apps/desktop", "apps/android/native"]
 default-members = ["crates/host"]
 
 [workspace.package]

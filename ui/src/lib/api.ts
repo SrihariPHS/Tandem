@@ -26,10 +26,10 @@ export async function call<T>(addr: string, path: string, options: { method?: st
     });
   } catch (e) {
     if (options.signal?.aborted) throw e;
-    throw new Problem("Can’t reach that computer. Check that it’s awake and that Tailscale is on for both devices.", "unreachable");
+    throw new Problem("Can’t reach that device. Check that it’s awake and that Tailscale is on for both devices.", "unreachable");
   }
   const reply = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Problem(reply.message ?? "The computer couldn’t do that.", reply.error ?? "failed");
+  if (!r.ok) throw new Problem(reply.message ?? "That device couldn’t do that.", reply.error ?? "failed");
   return reply as T;
 }
 
@@ -46,7 +46,7 @@ export async function pair(addr: string, code: string | undefined, signal: Abort
   const ticket = reply.status === "waiting" ? reply.ticket : undefined;
   while (reply.status === "waiting") reply = await call<PairReply>(addr, "/api/pair/wait", { body: { ticket }, signal });
   if (reply.status === "denied") throw new Problem(`${about.name} said no.`, "denied");
-  if (reply.status === "expired") throw new Problem("Nobody answered in time. Ask again when someone is at the computer.", "expired");
+  if (reply.status === "expired") throw new Problem("Nobody answered in time. Ask again when someone is there.", "expired");
   return { id: about.id, name: about.name, os: about.os, addr, token: reply.token, lastUsed: Date.now() };
 }
 

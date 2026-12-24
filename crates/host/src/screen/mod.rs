@@ -2,20 +2,22 @@
 //! repeats the last frame a few times so the encoder can sharpen it, and goes
 //! quiet. An unchanged screen costs almost nothing.
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "android")))]
 #[cfg_attr(feature = "test-screen", allow(dead_code))]
 mod generic;
 #[cfg(target_os = "macos")]
 #[cfg_attr(feature = "test-screen", allow(dead_code))]
 mod mac;
-#[cfg(feature = "test-screen")]
+#[cfg(all(feature = "test-screen", not(target_os = "android")))]
 mod pattern;
 
-#[cfg(all(not(target_os = "macos"), not(feature = "test-screen")))]
+#[cfg(target_os = "android")]
+use crate::phone::screen as platform;
+#[cfg(all(not(any(target_os = "macos", target_os = "android")), not(feature = "test-screen")))]
 use generic as platform;
 #[cfg(all(target_os = "macos", not(feature = "test-screen")))]
 use mac as platform;
-#[cfg(feature = "test-screen")]
+#[cfg(all(feature = "test-screen", not(target_os = "android")))]
 use pattern as platform;
 
 use anyhow::Result;

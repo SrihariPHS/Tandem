@@ -10,11 +10,11 @@ const PING_EVERY = 10_000;
 const PATIENCE = 5000;
 /** What a slow device is asked to cope with instead, step by step. */
 const EASIER = [{ maxEdge: Infinity, fps: 60 }, { maxEdge: 1920, fps: 30 }, { maxEdge: 1280, fps: 30 }, { maxEdge: 1280, fps: 15 }, { maxEdge: 960, fps: 10 }] as const;
-const reasons: Record<string, string> = {
-  stopped: "The computer ended this session.",
-  revoked: "This device is no longer allowed on that computer.",
-  unpaired: "This device is no longer allowed on that computer.",
-  off: "Connections are switched off on that computer.",
+const reasons: Record<string, (name: string) => string> = {
+  stopped: (name) => `${name} ended this session.`,
+  revoked: (name) => `This device is no longer allowed on ${name}.`,
+  unpaired: (name) => `This device is no longer allowed on ${name}.`,
+  off: (name) => `Connections are switched off on ${name}.`,
 };
 
 /**
@@ -76,7 +76,7 @@ export class Connection {
       clearInterval(this.#pinger);
       this.#dropView();
       if (e.code === 4001 || e.code === 4003) {
-        this.ended = reasons[e.reason] ?? "The session ended.";
+        this.ended = reasons[e.reason]?.(this.computer.name) ?? "The session ended.";
         this.status = "ended";
         if (e.reason === "revoked" || e.reason === "unpaired") paired.remove(this.computer.id);
         return;
@@ -116,7 +116,7 @@ export class Connection {
       case "display": this.display = m.id; break;
       case "pong": this.delay = performance.now() - m.n; break;
       case "clip": this.clip = m.text; break;
-      case "clipSaved": this.notice = "Copied to the computer."; break;
+      case "clipSaved": this.notice = `Copied to ${this.computer.name}.`; break;
       case "termOpen": this.#opening.shift()?.(m.id); break;
       case "termExit": this.#exits.get(m.id)?.(); this.#forget(m.id); break;
       case "error": this.notice = m.message; break;

@@ -16,6 +16,8 @@
   const connection = connectionTo(computer);
   const name = $derived(paired.get(id)?.name ?? computer.name);
   const may = $derived(connection.info?.permissions);
+  const live = $derived(connection.status === "ready");
+  const touch = $derived(!!may?.control && !!connection.info?.inputAllowed);
 
   let stage: HTMLDivElement;
   let video: HTMLVideoElement;
@@ -40,7 +42,10 @@
   let mode = $state<Mode>((localStorage.getItem("tandem.touch") as Mode) ?? "touch");
 
   const gestures = new Gestures((e) => may?.control && connection.input(e), () => arrange(), tap);
-  gestures.mode = untrack(() => mode);
+  /** A phone shown here is touched like a phone, and has its own buttons. */
+  const phone = computer.os === "android";
+  gestures.mode = untrack(() => (phone ? "direct" : mode));
+  const buttons = [["GoBack", "back", "Back"], ["GoHome", "home", "Home"], ["AppSwitch", "recent", "Recent"]] as const;
 
   /** Asks for exactly the detail this screen can show at this zoom, no more. */
   function quality() {
@@ -117,7 +122,7 @@
     return () => r.disconnect();
   });
   $effect(() => { localStorage.setItem("tandem.picture", picture); });
-  $effect(() => { localStorage.setItem("tandem.touch", mode); gestures.mode = mode; });
+  $effect(() => { localStorage.setItem("tandem.touch", mode); if (!phone) gestures.mode = mode; });
   $effect(() => {
     if (!connection.notice) return;
     toast = connection.notice;
@@ -201,7 +206,7 @@
   }
 
   const command = computer.os === "macos" ? { code: "MetaLeft", label: "⌘" } : { code: "MetaLeft", label: computer.os === "windows" ? "Win" : "Super" };
-  const modifiers = [{ code: "ControlLeft", label: "ctrl" }, { code: "AltLeft", label: computer.os === "macos" ? "⌥" : "alt" }, { code: "ShiftLeft", label: "⇧" }, command];
+  const modifiers = phone ? [] : [{ code: "ControlLeft", label: "ctrl" }, { code: "AltLeft", label: computer.os === "macos" ? "⌥" : "alt" }, { code: "ShiftLeft", label: "⇧" }, command];
   const extra = [["Escape", "esc"], ["Tab", "tab"], ["ArrowLeft", "←"], ["ArrowDown", "↓"], ["ArrowUp", "↑"], ["ArrowRight", "→"], ["Delete", "del"]] as const;
 
   /* Commands */
@@ -272,12 +277,17 @@
   {:else if connection.info && !connection.info.permissions.view}
     <div class="cover"><h1>Viewing is off</h1><p>Turn on <b>See the screen</b> for this device in Tandem on {name}.</p></div>
   {:else if connection.info && !connection.info.screenAllowed && connection.status === "ready"}
-    <div class="cover"><h1>{name} needs one more step</h1><p>Open Tandem on that computer and follow <b>Let Tandem show the screen</b>. This page will carry on after that.</p>
+    <div class="cover">
+      {#if phone}<h1>{name} isn’t being shared</h1><p>On that phone, open Tandem, choose <b>This phone</b>, then <b>Start sharing</b>.</p>
+      {:else}<h1>{name} needs one more step</h1><p>Open Tandem on that computer and follow <b>Let Tandem show the screen</b>. This page will carry on after that.</p>{/if}
       <button class="button" onclick={() => { connection.unwatch(); connection.watch(quality()); }}>Try again</button></div>
   {:else if waiting}
     <div class="wait" role="status"><span class="spin"></span>{waiting}</div>
   {/if}
 
+  {#if live && may?.control && !touch}
+    <p class="look" role="status">You can look, but not touch yet. On {name}, open Tandem and follow <b>{phone ? "Let Tandem tap and type" : "Let Tandem use the mouse and keyboard"}</b>.</p>
+  {/if}
   {#if toast}<div class="toast" role="status">{toast}</div>{/if}
   {#if sending !== undefined}<progress value={sending} aria-label="Sending file"></progress>{/if}
 
@@ -313,8 +323,9 @@
 
   <nav aria-label="Controls">
     <button onclick={() => (panel = "devices")}><Icon name="screens" /><span>Devices</span></button>
-    <button class={{ on: typing }} disabled={terminal === undefined && !may?.control} onclick={type}><Icon name="keyboard" /><span>Type</span></button>
-    {#if may?.commands}<button class={{ on: terminal !== undefined }} onclick={() => (terminal === undefined ? openCommands() : (terminal = undefined))}><Icon name="commands" /><span>Commands</span></button>{/if}
+    <button class={{ on: typing }} disabled={!live || (terminal === undefined && !touch)} onclick={type}><Icon name="keyboard" /><span>Type</span></button>
+    {#if phone}{#each buttons as [code, icon, label] (code)}<button disabled={!live || !touch} onclick={() => { for (const e of press(code, [])) connection.input(e); }}><Icon name={icon} /><span>{label}</span></button>{/each}{/if}
+    {#if may?.commands}<button class={{ on: terminal !== undefined }} disabled={!live} onclick={() => (terminal === undefined ? openCommands() : (terminal = undefined))}><Icon name="commands" /><span>Commands</span></button>{/if}
     {#if zoom > 1.01}<button onclick={() => gestures.setView({ zoom: 1, x: 0, y: 0 })}><b>{zoom.toFixed(1)}×</b><span>Fit</span></button>{/if}
     <button onclick={() => (panel = "more")}><Icon name="more" /><span>More</span></button>
   </nav>
@@ -341,11 +352,11 @@
   </Sheet>
 {:else if panel === "more"}
   <Sheet title={name} onclose={() => (panel = "")}>
-    <fieldset>
+    {#if !phone}<fieldset>
       <legend>Touch</legend>
       <label><input type="radio" bind:group={mode} value="touch" /><span><b>Tap the screen</b><small>Tap to click, drag to move around, hold to pick something up.</small></span></label>
       <label><input type="radio" bind:group={mode} value="trackpad" /><span><b>Use as a trackpad</b><small>Slide to move the pointer. Best for small targets.</small></span></label>
-    </fieldset>
+    </fieldset>{/if}
     <fieldset>
       <legend>Picture</legend>
       <label><input type="radio" bind:group={picture} onchange={() => connection.forgetStrain()} value="auto" /><span><b>Automatic</b><small>Adjusts to your connection.</small></span></label>
@@ -353,17 +364,17 @@
       <label><input type="radio" bind:group={picture} onchange={() => connection.forgetStrain()} value="saver" /><span><b>Save data and battery</b><small>Smaller and less smooth.</small></span></label>
     </fieldset>
     <div class="rows">
-      {#if may?.clipboard}<button class="row" onclick={() => (panel = "clipboard")}><span>Copy and paste between devices</span><Icon name="next" size={20} /></button>{/if}
+      {#if may?.clipboard}<button class="row" onclick={() => (panel = "clipboard")}><span>{phone ? `Copy text to ${name}` : "Copy and paste between devices"}</span><Icon name="next" size={20} /></button>{/if}
       {#if may?.files}<label class="row"><span>Send files to {name}</span><input type="file" multiple onchange={(e) => { files(e.currentTarget.files); panel = ""; }} /></label>{/if}
     </div>
-    {#if !may?.commands || !may?.clipboard || !may?.files}<p class="soft">To allow more from this device, such as commands or files, open Tandem on {name}.</p>{/if}
+    {#if !may?.clipboard || (!phone && (!may?.commands || !may?.files))}<p class="soft">To allow more from this device, such as commands or files, open Tandem on {name}.</p>{/if}
     <button class="button stop wide" onclick={() => { connection.close(); onhome(); }}>Disconnect</button>
   </Sheet>
 {:else if panel === "clipboard"}
   <Sheet title="Copy and paste" onclose={() => (panel = "")}>
     <textarea id="clip" class="field" rows="5" bind:value={clipText} placeholder="Paste or type here" aria-label="Text to share"></textarea>
     <button class="button wide" disabled={!clipText} onclick={() => connection.copyTo(clipText)}>Put this on {name}’s clipboard</button>
-    <button class="button quiet wide" onclick={() => connection.copyFrom()}>Get what’s copied on {name}</button>
+    {#if !phone}<button class="button quiet wide" onclick={() => connection.copyFrom()}>Get what’s copied on {name}</button>{/if}
     {#if clipText}<button class="button quiet wide" onclick={copyHere}>Copy to this device</button>{/if}
   </Sheet>
 {/if}
@@ -381,7 +392,8 @@
   .cover, .wait { position: absolute; inset: 0 0 72px; display: grid; place-content: center; justify-items: center; gap: 1rem; padding: 1.5rem; text-align: center; }
   .cover { background: rgb(16 18 20 / 0.94); }
   .cover p { max-width: 26rem; color: #a2a9b0; }
-  .cover .dim { background: #25292d; color: #f2f3f4; }
+  .cover .button { background: #f2f3f4; color: #15181b; }
+  .cover .button.dim { background: #25292d; color: #f2f3f4; }
   .wait { pointer-events: none; font-weight: 600; text-shadow: 0 1px 6px #000; }
   nav { display: flex; justify-content: space-around; padding: 6px 8px calc(6px + var(--safe-bottom)); background: #15181b; }
   nav button { padding: 0 6px; display: grid; justify-items: center; align-content: center; gap: 1px; min-width: 60px; min-height: 52px; border-radius: 13px; font-size: 0.72rem; color: #c4c9ce; }
@@ -394,6 +406,7 @@
   .keys button { min-width: 46px; height: 44px; padding: 0 12px; border-radius: 10px; background: #2c3135; font-size: 0.95rem; flex: none; }
   .keys button.on { background: #f2f3f4; color: #15181b; }
   .typer { position: absolute; bottom: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; resize: none; }
+  .look { position: absolute; left: 50%; translate: -50% 0; top: calc(12px + var(--safe-top)); width: max-content; max-width: min(30rem, calc(100% - 2rem)); padding: 0.7rem 1.1rem; border-radius: 14px; background: #25292d; color: #f2f3f4; text-wrap: balance; text-align: center; pointer-events: none; z-index: 2; }
   .toast { position: absolute; left: 50%; translate: -50% 0; bottom: calc(84px + var(--safe-bottom)); width: max-content; max-width: calc(100% - 2rem); padding: 0.7rem 1.1rem; border-radius: 14px; background: #f2f3f4; color: #15181b; z-index: 3; }
   progress { position: absolute; top: var(--safe-top); width: 100%; height: 4px; accent-color: #f2f3f4; }
   .terminal { position: absolute; inset: var(--safe-top) 0 auto; height: calc(100% - 128px - var(--safe-bottom) - var(--safe-top)); display: grid; grid-template-rows: auto minmax(0, 1fr); background: #101214; z-index: 2; }

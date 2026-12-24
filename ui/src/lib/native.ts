@@ -2,7 +2,7 @@
  * What the phone apps add to the page. In a browser every call quietly does
  * nothing, or uses the browser's own version.
  */
-type Ask = { do: "scan" } | { do: "awake"; on: boolean } | { do: "bars"; dark: boolean } | { do: "tap" } | { do: "copy"; text: string };
+type Ask = { do: "scan" } | { do: "share" } | { do: "awake"; on: boolean } | { do: "bars"; dark: boolean } | { do: "tap" } | { do: "copy"; text: string };
 
 const ios = (window as any).webkit?.messageHandlers?.tandem as { postMessage(m: Ask): Promise<unknown> } | undefined;
 const android = (window as any).TandemShell as { postMessage(m: string): void; onmessage: ((e: MessageEvent) => void) | null } | undefined;
@@ -24,9 +24,15 @@ export const tap = () => (inApp ? tell({ do: "tap" }) : navigator.vibrate?.(12))
 
 export async function scan(): Promise<string | null> {
   if (ios) return ((await ios.postMessage({ do: "scan" }).catch(() => null)) as string | null) ?? null;
-  if (!android) return null;
-  return new Promise((r) => { answer = r; tell({ do: "scan" }); });
+  return android ? asked({ do: "scan" }) : null;
 }
+
+const asked = (m: Ask) => new Promise<string | null>((r) => { answer = r; tell(m); });
+
+/** Only Android lets an app show the phone's own screen and touch it. */
+export const canShare = !!android;
+/** Starts this phone's host. Its page then works like a computer's own window. */
+export const share = () => asked({ do: "share" });
 
 /** Reads "http://computer:48800/#pair=secret" from a scanned code. */
 export function parseCode(text: string): { addr: string; code: string } | undefined {

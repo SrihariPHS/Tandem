@@ -66,10 +66,10 @@ test("removing a device cuts it off mid-session", async () => {
 test("disconnect now ends the picture, and switching off keeps everyone out", async () => {
   const p = await connected();
   await host.act({ do: "disconnect", session: null });
-  await p.getByText("The computer ended this session").waitFor({ timeout: 3000 });
+  await p.getByText("ended this session").waitFor({ timeout: 3000 });
   await host.act({ do: "enable", on: false });
   await p.getByRole("button", { name: "Connect again" }).click();
-  await p.getByText("switched off on that computer").waitFor({ timeout: 5000 });
+  await p.getByText("Connections are switched off on").waitFor({ timeout: 5000 });
 });
 
 test("each permission is enforced by the computer, not the page", async () => {

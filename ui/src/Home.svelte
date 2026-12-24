@@ -3,11 +3,11 @@
   import Sheet from "./Sheet.svelte";
   import { listDevices } from "./lib/api";
   import { forget } from "./lib/connection.svelte";
-  import { inApp, parseCode, scan } from "./lib/native";
+  import { canShare, inApp, parseCode, scan } from "./lib/native";
   import { paired } from "./lib/paired.svelte";
   import type { Listed, Paired } from "./lib/types";
 
-  let { onopen, onpair }: { onopen: (id: string) => void; onpair: (addr: string, code?: string) => void } = $props();
+  let { onopen, onpair, onshare }: { onshare: () => void; onopen: (id: string) => void; onpair: (addr: string, code?: string) => void } = $props();
 
   let listed = $state<Listed[]>();
   let looking = $state(true);
@@ -78,6 +78,7 @@
     {#if unread}<p class="bad" role="alert">That code isn’t from Tandem. Look for the one under “Add a device” on your computer.</p>{/if}
     {#if inApp}<button class="button wide" onclick={scanCode}>Scan the code</button>{/if}
     <button class={inApp ? "link" : "button quiet wide"} onclick={() => (adding = true)}>Type the computer’s name instead</button>
+    {#if canShare && !guide}<button class="link" onclick={onshare}>Or share this phone’s screen</button>{/if}
   </div>
 </main>
 {:else}
@@ -118,6 +119,13 @@
     </section>
   {/if}
 
+  {#if canShare}
+    <button class="device" onclick={onshare}>
+      <span class="glyph"><Icon name="phone" size={26} /></span>
+      <span class="text"><b>This phone</b><span class="soft">Use it from another device</span></span>
+      <Icon name="next" size={20} />
+    </button>
+  {/if}
   <footer>
     <button class="button quiet" onclick={() => (guide = true)}>Add a device</button>
     {#if paired.list.length}<button class="link" onclick={() => (editing = !editing)}>{editing ? "Done" : "Edit list"}</button>{/if}
