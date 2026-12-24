@@ -4,6 +4,7 @@
 use crate::store::{Permissions, now, random_hex, same};
 use parking_lot::Mutex;
 use serde::Serialize;
+use std::net::IpAddr;
 
 const CODE_LIFE: u64 = 5 * 60;
 const REQUEST_LIFE: u64 = 3 * 60;
@@ -20,6 +21,8 @@ pub struct Code {
     pub secret: String,
     pub expires: u64,
     pub permissions: Permissions,
+    /// Link the new device with all your others.
+    pub link: bool,
     #[serde(skip)]
     tries: u32,
 }
@@ -34,6 +37,8 @@ pub struct Request {
     ticket: String,
     #[serde(skip)]
     node: String,
+    #[serde(skip)]
+    addr: Option<IpAddr>,
     #[serde(skip)]
     outcome: Option<Outcome>,
 }
@@ -65,9 +70,9 @@ struct State {
 pub struct Pairing(Mutex<State>);
 
 impl Pairing {
-    pub fn new_code(&self, permissions: Permissions) -> Code {
+    pub fn new_code(&self, permissions: Permissions, link: bool) -> Code {
         let n = u32::from_str_radix(&random_hex(4), 16).expect("hex") % 1_000_000;
-        let code = Code { digits: format!("{n:06}"), secret: random_hex(16), expires: now() + CODE_LIFE, permissions, tries: 0 };
+        let code = Code { digits: format!("{n:06}"), secret: random_hex(16), expires: now() + CODE_LIFE, permissions, link, tries: 0 };
         self.0.lock().code = Some(code.clone());
         code
     }
@@ -85,12 +90,12 @@ impl Pairing {
     }
 
     /// Uses up the code when it matches. Too many wrong tries use it up as well.
-    pub fn redeem(&self, attempt: &str) -> Option<Permissions> {
+    pub fn redeem(&self, attempt: &str) -> Option<(Permissions, bool)> {
         let mut state = self.0.lock();
         let code = state.code.as_mut().filter(|c| c.expires > now())?;
         let attempt: String = attempt.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
         if same(&attempt, &code.digits) || same(&attempt, &code.secret) {
-            return state.code.take().map(|c| c.permissions);
+            return state.code.take().map(|c| (c.permissions, c.link));
         }
         code.tries += 1;
         if code.tries >= MAX_TRIES {
@@ -100,7 +105,7 @@ impl Pairing {
     }
 
     /// Asks the person at the computer. Asking again replaces the old question.
-    pub fn ask(&self, name: &str, node: &str) -> Result<String, Refusal> {
+    pub fn ask(&self, name: &str, node: &str, addr: Option<IpAddr>) -> Result<String, Refusal> {
         let mut state = self.0.lock();
         let t = now();
         state.requests.retain(|r| r.expires > t && r.node != node);
@@ -118,6 +123,7 @@ impl Pairing {
             expires: t + REQUEST_LIFE,
             ticket: ticket.clone(),
             node: node.into(),
+            addr,
             outcome: None,
         });
         Ok(ticket)
@@ -128,8 +134,8 @@ impl Pairing {
     }
 
     /// The node behind a request that is still open.
-    pub fn node(&self, id: &str) -> Option<(String, String)> {
-        self.waiting().into_iter().find(|r| r.id == id).map(|r| (r.name, r.node))
+    pub fn node(&self, id: &str) -> Option<(String, String, Option<IpAddr>)> {
+        self.waiting().into_iter().find(|r| r.id == id).map(|r| (r.name, r.node, r.addr))
     }
 
     pub fn answer(&self, id: &str, outcome: Outcome) {
@@ -165,17 +171,17 @@ mod tests {
     #[test]
     fn a_code_works_once() {
         let p = Pairing::default();
-        let code = p.new_code(Permissions::default());
+        let code = p.new_code(Permissions::default(), false);
         assert!(p.redeem(&code.digits).is_some());
         assert!(p.redeem(&code.digits).is_none());
-        let code = p.new_code(Permissions::default());
+        let code = p.new_code(Permissions::default(), false);
         assert!(p.redeem(&code.secret).is_some());
     }
 
     #[test]
     fn guessing_burns_the_code() {
         let p = Pairing::default();
-        let code = p.new_code(Permissions::default());
+        let code = p.new_code(Permissions::default(), false);
         for _ in 0..MAX_TRIES {
             assert!(p.redeem("not-it").is_none());
         }
@@ -186,7 +192,7 @@ mod tests {
     #[test]
     fn an_answer_reaches_only_the_device_that_asked_and_only_once() {
         let p = Pairing::default();
-        let ticket = p.ask("Phone", "node-a").unwrap();
+        let ticket = p.ask("Phone", "node-a", None).unwrap();
         assert_eq!(p.collect(&ticket, "node-a"), Ok(None));
         let id = p.waiting()[0].id.clone();
         let yes = Outcome::Allowed { grant: "g".into(), token: "t".into() };
@@ -199,9 +205,9 @@ mod tests {
     #[test]
     fn a_denied_device_cannot_nag() {
         let p = Pairing::default();
-        p.ask("Phone", "node-a").unwrap();
+        p.ask("Phone", "node-a", None).unwrap();
         p.answer(&p.waiting()[0].id.clone(), Outcome::Denied);
-        assert_eq!(p.ask("Phone", "node-a"), Err(Refusal::CoolDown));
-        assert!(p.ask("Laptop", "node-b").is_ok());
+        assert_eq!(p.ask("Phone", "node-a", None), Err(Refusal::CoolDown));
+        assert!(p.ask("Laptop", "node-b", None).is_ok());
     }
 }

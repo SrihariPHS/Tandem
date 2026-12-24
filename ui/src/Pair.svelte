@@ -1,12 +1,13 @@
 <script lang="ts">
-  import { hello, pair, Problem, type Hello } from "./lib/api";
+  import { call, hello, pair, Problem, type Hello } from "./lib/api";
   import { paired } from "./lib/paired.svelte";
 
-  let { addr, code, onpaired, onback }: { addr: string; code?: string | undefined; onpaired: (id: string) => void; onback?: (() => void) | undefined } = $props();
+  let { addr, code, onpaired, onback, token }: { /** This computer’s settings key, when it can let the other device in too. */ token?: string; addr: string; code?: string | undefined; onpaired: (id: string) => void; onback?: (() => void) | undefined } = $props();
 
   let about = $state<Hello>();
   let step = $state<"start" | "asking" | "code">("start");
   let digits = $state("");
+  let both = $state(true);
   let problem = $state("");
   let abort: AbortController | undefined;
   const kind = $derived(about?.os === "android" ? "phone" : "computer");
@@ -28,6 +29,7 @@
     try {
       const computer = await pair(addr, using, abort.signal);
       paired.put(computer);
+      if (token && both) await call("127.0.0.1", "/api/admin/do", { token, body: { do: "link", devices: [{ addr: computer.addr, id: computer.id, name: computer.name, os: computer.os }] } }).catch(() => {});
       onpaired(computer.id);
     } catch (e) {
       if (abort.signal.aborted) return;
@@ -76,6 +78,7 @@
     {:else}
       <h1>Connect to {about.name}</h1>
       <p class="soft">See and use this {kind} from here. Someone needs to say yes on the {kind}, just this once.</p>
+      {#if token}<label class="both"><input type="checkbox" bind:checked={both} /><span>Let {about.name} and my linked devices use this computer too</span></label>{/if}
       <button class="button wide" onclick={() => connect()}>Ask to connect</button>
       <button class="link" onclick={() => (step = "code")}>I have a code</button>
     {/if}
@@ -88,5 +91,7 @@
   .middle { grid-row: 2; align-self: center; width: 100%; display: grid; gap: 1.1rem; justify-items: start; padding-bottom: 8dvh; }
   .seek { display: flex; align-items: center; gap: 0.7rem; }
   form { width: 100%; display: grid; gap: 0.8rem; }
+  .both { display: flex; gap: 0.8rem; align-items: center; min-height: 48px; cursor: pointer; }
+  .both input { flex: none; width: 24px; height: 24px; margin: 0; accent-color: var(--ink); }
   .code { font-size: 2rem; letter-spacing: 0.3em; text-align: center; font-variant-numeric: tabular-nums; }
 </style>

@@ -3,6 +3,7 @@
 mod awake;
 mod clipboard;
 pub mod input;
+pub mod links;
 pub mod pairing;
 #[cfg(target_os = "android")]
 pub mod phone;
@@ -16,6 +17,7 @@ pub mod terminal;
 use anyhow::Result;
 use parking_lot::Mutex;
 use std::{
+    net::IpAddr,
     path::Path,
     sync::{Arc, OnceLock},
 };
@@ -35,6 +37,8 @@ pub struct Host {
     sessions: Mutex<Vec<Arc<session::Session>>>,
     version: watch::Sender<u64>,
     shell: OnceLock<Box<dyn Shell>>,
+    /// Wakes the task that keeps linked devices in step.
+    relink: tokio::sync::Notify,
 }
 
 impl Host {
@@ -47,6 +51,7 @@ impl Host {
             sessions: Default::default(),
             version: watch::channel(1).0,
             shell: OnceLock::new(),
+            relink: Default::default(),
         }))
     }
 
@@ -91,11 +96,53 @@ impl Host {
         }
     }
 
+    /// Removes a device. With its last entry goes its link, or it could walk
+    /// straight back in. One device can have several: an app and a browser.
     pub fn revoke(&self, grant: &str) -> Result<bool> {
+        let addr = self.store.grant(grant).and_then(|g| g.addr);
         let removed = self.store.revoke(grant)?;
         self.terminals.kill_all(grant);
+        if let Some(addr) = addr.filter(|a| self.linked(*a) && !self.store.grants().iter().any(|g| g.addr == Some(*a))) {
+            self.unlink(addr);
+        }
         self.touch();
         Ok(removed)
+    }
+
+    /// This device's own Tailscale address.
+    pub fn address(&self) -> Option<IpAddr> {
+        self.tailnet.status()?.ok()?.addrs.first().copied()
+    }
+
+    pub fn linked(&self, addr: IpAddr) -> bool {
+        Some(addr) != self.address() && self.store.links().iter().any(|l| l.addr == addr && !l.gone)
+    }
+
+    pub fn link(&self, mut new: Vec<links::Link>) {
+        if let Some(me) = self.address() {
+            new.push(links::Link { id: self.store.id(), ..links::Link::new(me, &self.store.name(), std::env::consts::OS) });
+        }
+        self.merge_links(new);
+    }
+
+    pub fn unlink(&self, addr: IpAddr) {
+        if let Some(old) = self.store.links().into_iter().find(|l| l.addr == addr) {
+            self.merge_links(vec![links::Link { at: store::now(), gone: true, ..old }]);
+        }
+    }
+
+    fn merge_links(&self, new: Vec<links::Link>) {
+        match self.store.merge_links(new, self.address()) {
+            Ok(Some(ended)) => {
+                for grant in ended {
+                    self.terminals.kill_all(&grant);
+                }
+                self.relink.notify_waiters();
+                self.touch();
+            }
+            Ok(None) => {}
+            Err(e) => tracing::error!("could not save the linked devices: {e:#}"),
+        }
     }
 
     pub fn set_enabled(&self, on: bool) -> Result<()> {
@@ -114,7 +161,8 @@ pub fn data_dir() -> std::path::PathBuf {
         return dir.into();
     }
     let home = std::env::home_dir().unwrap_or_default();
-    // "tandem" belongs to the previous version, which may still be running.
+    // Named before this version took over the name. Moving it would risk everyone's
+    // pairings, and "tandem" may still hold the previous version's settings.
     if cfg!(target_os = "macos") {
         home.join("Library/Application Support/Tandem 2")
     } else if cfg!(windows) {

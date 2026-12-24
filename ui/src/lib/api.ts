@@ -38,11 +38,11 @@ export const hello = (addr: string) => call<Hello>(addr, "/api/hello", { signal:
 
 type PairReply = { status: "allowed"; token: string } | { status: "waiting"; ticket?: string } | { status: "denied" } | { status: "expired" };
 
-/** Pairs with a code, or asks the person at the computer and waits for them. */
-export async function pair(addr: string, code: string | undefined, signal: AbortSignal): Promise<Paired> {
+/** Pairs with a code, or asks the person at the computer and waits for them. A linked device needs neither; `quiet` tries only that. */
+export async function pair(addr: string, code: string | undefined, signal: AbortSignal, quiet = false): Promise<Paired> {
   const about = await hello(addr);
   const device = /iPhone|iPad|Android|Mac|Windows|Linux/.exec(navigator.userAgent)?.[0] ?? "Browser";
-  let reply = await call<PairReply>(addr, "/api/pair", { body: { name: device, code }, signal });
+  let reply = await call<PairReply>(addr, "/api/pair", { body: { name: device, code, quiet }, signal });
   const ticket = reply.status === "waiting" ? reply.ticket : undefined;
   while (reply.status === "waiting") reply = await call<PairReply>(addr, "/api/pair/wait", { body: { ticket }, signal });
   if (reply.status === "denied") throw new Problem(`${about.name} said no.`, "denied");

@@ -3,6 +3,7 @@
 
 use crate::{
     Host, input,
+    links::{self, Link},
     pairing::{Gone, Outcome, Refusal},
     screen, session,
     store::{Permissions, clean_name, same},
@@ -73,9 +74,16 @@ impl Tailnet {
 #[derive(Clone, Debug)]
 struct Caller {
     node: Option<Identity>,
+    addr: IpAddr,
 }
 
 impl Caller {
+    /// One of the devices this one is linked with. Android cannot ask Tailscale
+    /// whose a device is, but only its tunnel delivers from these addresses.
+    fn linked(&self, host: &Host) -> bool {
+        self.node.as_ref().is_some_and(|n| n.same_owner || cfg!(target_os = "android")) && host.linked(self.addr)
+    }
+
     fn node_id(&self) -> Option<&str> {
         self.node.as_ref().map(|n| n.node.as_str())
     }
@@ -147,12 +155,12 @@ async fn gate(State(host): State<Arc<Host>>, ConnectInfo(peer): ConnectInfo<Sock
     let mut response = if request.method() == Method::OPTIONS {
         StatusCode::NO_CONTENT.into_response()
     } else if ip.is_loopback() {
-        request.extensions_mut().insert(Caller { node: None });
+        request.extensions_mut().insert(Caller { node: None, addr: ip });
         next.run(request).await
     } else {
         match host.tailnet.identify(SocketAddr::new(ip, peer.port())).await {
             Some(node) => {
-                request.extensions_mut().insert(Caller { node: Some(node) });
+                request.extensions_mut().insert(Caller { node: Some(node), addr: ip });
                 next.run(request).await
             }
             None => refuse(StatusCode::FORBIDDEN, "unknown", "Tailscale does not recognise this device.").into_response(),
@@ -179,9 +187,13 @@ fn authorise(host: &Host, caller: &Caller, token: Option<&str>) -> Answer<crate:
     if !host.store.enabled() {
         return Err(refuse(StatusCode::FORBIDDEN, "off", "Connections are switched off on that device."));
     }
-    token
+    let grant = token
         .and_then(|t| host.store.verify(t, caller.node_id()))
-        .ok_or_else(|| refuse(StatusCode::UNAUTHORIZED, "unpaired", "This device is not allowed yet."))
+        .ok_or_else(|| refuse(StatusCode::UNAUTHORIZED, "unpaired", "This device is not allowed yet."))?;
+    if grant.addr.is_none() && caller.node.is_some() {
+        host.store.located(&grant.id, caller.addr);
+    }
+    Ok(grant)
 }
 
 async fn hello(State(host): State<Arc<Host>>) -> Json<Value> {
@@ -196,6 +208,9 @@ struct PairBody {
     #[serde(default)]
     name: String,
     code: Option<String>,
+    /// Only if no one has to be asked.
+    #[serde(default)]
+    quiet: bool,
 }
 
 fn paired(host: &Host, grant: String, token: String) -> Json<Value> {
@@ -209,18 +224,32 @@ async fn pair(State(host): State<Arc<Host>>, Extension(caller): Extension<Caller
     // Tailscale's name for the device, not the one it claims for itself.
     let name = caller.node.as_ref().filter(|n| !n.name.is_empty()).map(|n| clean_name(&n.name)).unwrap_or_else(|| clean_name(&body.name));
     if let Some(code) = body.code {
-        let Some(permissions) = host.pairing.redeem(&code) else {
+        let Some((permissions, link)) = host.pairing.redeem(&code) else {
             host.touch();
             return Err(refuse(StatusCode::FORBIDDEN, "badCode", "That code did not work. Ask for a new one on the device you’re connecting to."));
         };
-        let (grant, token) = host.store.allow(&name, caller.node_id().map(Into::into), permissions).map_err(failed)?;
+        let (grant, token) = host.store.allow(&name, caller.node_id().map(Into::into), caller.node.is_some().then_some(caller.addr), permissions).map_err(failed)?;
+        // A code can be given to a friend. Only your own devices are ever linked.
+        if link && caller.node.as_ref().is_some_and(|n| n.same_owner) {
+            host.link(vec![Link::new(caller.addr, &name, "")]);
+        }
         host.touch();
         return Ok(paired(&host, grant.id, token));
+    }
+    if caller.linked(&host) {
+        // The name it goes by among your devices, when Tailscale gives none here.
+        let name = if caller.node.as_ref().is_some_and(|n| n.name.is_empty()) { host.store.links().into_iter().find(|l| l.addr == caller.addr).map_or(name, |l| l.name) } else { name };
+        let (grant, token) = host.store.allow(&name, caller.node_id().map(Into::into), Some(caller.addr), Permissions::default()).map_err(failed)?;
+        host.touch();
+        return Ok(paired(&host, grant.id, token));
+    }
+    if body.quiet {
+        return Err(refuse(StatusCode::FORBIDDEN, "notLinked", "That device is not linked with this one."));
     }
     let Some(node) = caller.node.filter(|n| n.same_owner) else {
         return Err(refuse(StatusCode::FORBIDDEN, "needsCode", "Enter the code shown in Tandem on the device you’re connecting to."));
     };
-    match host.pairing.ask(&name, &node.node) {
+    match host.pairing.ask(&name, &node.node, Some(caller.addr)) {
         Ok(ticket) => {
             host.touch();
             Ok(Json(json!({"status": "waiting", "ticket": ticket})))
@@ -277,41 +306,95 @@ async fn socket(State(host): State<Arc<Host>>, Extension(caller): Extension<Call
 
 /// Your other devices, and which of them answer to Tandem.
 async fn devices(State(host): State<Arc<Host>>, Extension(caller): Extension<Caller>, headers: HeaderMap) -> Answer {
-    if !is_admin(&host, &caller, &headers) {
+    let here = is_admin(&host, &caller, &headers) || (caller.node.is_none() && bearer(&headers).is_some_and(|t| same(t, &host.store.list_key())));
+    if !here {
         authorise(&host, &caller, bearer(&headers))?;
     }
+    let list = directory(&host).await?;
+    if here || caller.linked(&host) {
+        return Ok(Json(json!({"devices": list})));
+    }
+    // Which devices are linked is only for those that are.
+    let list: Vec<Value> = list.into_iter().map(|mut d| { d["linked"] = false.into(); d }).filter(|d| d["online"] == true || d["listed"] == true).collect();
+    Ok(Json(json!({"devices": list})))
+}
+
+async fn directory(host: &Host) -> Answer<Vec<Value>> {
     let mut cache = host.tailnet.directory.lock().await;
     if let Some((at, list)) = cache.as_ref()
         && at.elapsed() < DIRECTORY_LIFE
     {
-        return Ok(Json(json!({"devices": list})));
+        return Ok(list.clone());
     }
     let status = tailnet::status().await.map_err(|_| refuse(StatusCode::SERVICE_UNAVAILABLE, "tailscale", "Tailscale is not running on that device."))?;
-    let probes = status.peers.into_iter().map(async |p| {
-        let tandem = if p.online { ask_hello(p.addr).await } else { None };
+    let me = status.addrs.first().copied();
+    let links: Vec<Link> = host.store.links().into_iter().filter(|l| !l.gone && Some(l.addr) != me).collect();
+    let mut peers: Vec<(tailnet::Peer, bool)> = status.peers.into_iter().map(|p| (p, true)).collect();
+    // Android only knows its linked devices, and learns whether they are on by asking them.
+    for l in &links {
+        if !peers.iter().any(|(p, _)| p.addr == l.addr) {
+            peers.push((tailnet::Peer { name: l.name.clone(), os: l.os.clone(), addr: l.addr, online: false }, false));
+        }
+    }
+    let links = &links;
+    let probes = peers.into_iter().map(async |(mut p, listed)| {
+        let tandem = if p.online || !listed { ask_hello(p.addr).await } else { None };
+        p.online |= tandem.is_some();
+        let link = links.iter().find(|l| l.addr == p.addr);
+        if let (Some(_), Some(t)) = (link, &tandem) {
+            host.store.learn(p.addr, t["id"].as_str().unwrap_or_default(), t["name"].as_str().unwrap_or_default());
+        }
+        if let Some(l) = link.filter(|l| tandem.is_none() && !l.name.is_empty()) {
+            p.name = l.name.clone();
+        }
+        let known = link.map(|l| l.id.clone()).filter(|id| !id.is_empty());
         json!({"name": tandem.as_ref().and_then(|t| t["name"].as_str()).unwrap_or(&p.name), "os": p.os, "addr": p.addr,
-               "online": p.online, "id": tandem.as_ref().map(|t| t["id"].clone()), "tandem": tandem.is_some()})
+               "online": p.online, "id": tandem.as_ref().map(|t| t["id"].clone()).or(known.map(Into::into)), "tandem": tandem.is_some(),
+               "linked": link.is_some(), "listed": listed})
     });
-    let list = futures_util::future::join_all(probes).await;
+    let mut list = futures_util::future::join_all(probes).await;
+    if let Some(me) = me {
+        list.push(json!({"name": host.store.name(), "os": std::env::consts::OS, "addr": me, "online": true, "id": host.store.id(), "tandem": true, "linked": true, "listed": true, "here": true}));
+    }
     *cache = Some((Instant::now(), list.clone()));
-    Ok(Json(json!({"devices": list})))
+    Ok(list)
+}
+
+#[derive(Deserialize)]
+struct Links {
+    links: Vec<Link>,
+}
+
+/// Two linked devices comparing lists.
+async fn compare(State(host): State<Arc<Host>>, Extension(caller): Extension<Caller>, Json(body): Json<Links>) -> Answer {
+    if !caller.linked(&host) {
+        return Err(refuse(StatusCode::FORBIDDEN, "notLinked", "That device is not linked with this one."));
+    }
+    host.merge_links(body.links);
+    Ok(Json(json!({"links": host.store.links()})))
 }
 
 /// A one-off request to a peer. Its reply is untrusted, so only names are kept.
 async fn ask_hello(addr: IpAddr) -> Option<Value> {
+    let v = ask(addr, "GET", "/api/hello", None).await?;
+    if v["product"] != "tandem" {
+        return None;
+    }
+    Some(json!({"id": clean_name(v["id"].as_str()?), "name": clean_name(v["name"].as_str()?)}))
+}
+
+pub async fn ask(addr: IpAddr, method: &str, path: &str, body: Option<&Value>) -> Option<Value> {
     use tokio::io::AsyncReadExt;
-    tokio::time::timeout(Duration::from_millis(1200), async {
+    let body = body.map(Value::to_string).unwrap_or_default();
+    // Checking who is calling takes the other side a moment.
+    tokio::time::timeout(Duration::from_millis(if body.is_empty() { 1200 } else { 8000 }), async {
         let mut s = tokio::net::TcpStream::connect((addr, port())).await.ok()?;
         let host = SocketAddr::new(addr, port());
-        s.write_all(format!("GET /api/hello HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes()).await.ok()?;
+        s.write_all(format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.ok()?;
         let mut raw = Vec::new();
-        s.take(16 * 1024).read_to_end(&mut raw).await.ok()?;
+        s.take(64 * 1024).read_to_end(&mut raw).await.ok()?;
         let text = String::from_utf8(raw).ok()?;
-        let v: Value = serde_json::from_str(text.split_once("\r\n\r\n")?.1).ok()?;
-        if v["product"] != "tandem" {
-            return None;
-        }
-        Some(json!({"id": clean_name(v["id"].as_str()?), "name": clean_name(v["name"].as_str()?)}))
+        serde_json::from_str(text.split_once("\r\n\r\n")?.1).ok()
     })
     .await
     .ok()
@@ -405,7 +488,7 @@ async fn admin_state(State(host): State<Arc<Host>>, Query(q): Query<Since>) -> J
         };
         let url = format!("http://{}/#pair={}", SocketAddr::new(addr.unwrap_or(Ipv4Addr::LOCALHOST.into()), port()), c.secret);
         let qr = qrcode::QrCode::new(&url).map(|q| q.render::<qrcode::render::svg::Color>().min_dimensions(240, 240).build()).unwrap_or_default();
-        json!({"digits": c.digits, "url": url, "qr": qr, "expires": c.expires})
+        json!({"digits": c.digits, "url": url, "qr": qr, "expires": c.expires, "link": c.link})
     });
     Json(json!({
         "version": version, "id": host.store.id(), "name": host.store.name(), "enabled": host.store.enabled(), "os": std::env::consts::OS,
@@ -413,8 +496,10 @@ async fn admin_state(State(host): State<Arc<Host>>, Query(q): Query<Since>) -> J
         "address": tailscale.and_then(|s| s.ok()).and_then(|s| s.addrs.first().copied()),
         "screenAllowed": screen::allowed(), "inputAllowed": input::allowed(),
         "openAtLogin": host.shell().map(|s| s.opens_at_login()),
+        "links": host.store.links().into_iter().filter(|l| host.linked(l.addr)).collect::<Vec<_>>(),
         "requests": host.pairing.waiting(), "code": code, "sessions": host.sessions(),
-        "devices": host.store.grants().iter().map(|g| json!({"id": g.id, "name": g.name, "permissions": g.permissions, "lastSeen": g.last_seen})).collect::<Vec<_>>(),
+        "devices": host.store.grants().iter().map(|g| json!({"id": g.id, "name": g.name, "permissions": g.permissions, "lastSeen": g.last_seen,
+            "linked": g.addr.map_or_else(|| host.store.links().iter().any(|l| !l.gone && l.name == g.name), |a| host.linked(a))})).collect::<Vec<_>>(),
     }))
 }
 
@@ -423,10 +508,12 @@ async fn admin_state(State(host): State<Arc<Host>>, Query(q): Query<Since>) -> J
 enum Action {
     Enable { on: bool },
     Rename { name: String },
-    NewCode { permissions: Option<Permissions> },
+    NewCode { permissions: Option<Permissions>, #[serde(default)] link: bool },
     CancelCode,
-    Allow { request: String, permissions: Permissions },
+    Allow { request: String, permissions: Permissions, #[serde(default)] link: bool },
     Deny { request: String },
+    Link { devices: Vec<Link> },
+    Unlink { addr: IpAddr },
     Revoke { device: String },
     Disconnect { session: Option<String> },
     OpenAtLogin { on: bool },
@@ -438,16 +525,21 @@ async fn admin_do(State(host): State<Arc<Host>>, Json(action): Json<Action>) -> 
     match action {
         Action::Enable { on } => host.set_enabled(on).map_err(failed)?,
         Action::Rename { name } => host.store.set_name(&name).map_err(failed)?,
-        Action::NewCode { permissions } => {
-            host.pairing.new_code(permissions.unwrap_or_default());
+        Action::NewCode { permissions, link } => {
+            host.pairing.new_code(permissions.unwrap_or_default(), link);
         }
         Action::CancelCode => host.pairing.cancel_code(),
-        Action::Allow { request, permissions } => {
-            let (name, node) = host.pairing.node(&request).ok_or_else(|| refuse(StatusCode::GONE, "expired", "That request has expired."))?;
-            let (grant, token) = host.store.allow(&name, Some(node), permissions).map_err(failed)?;
+        Action::Allow { request, permissions, link } => {
+            let (name, node, addr) = host.pairing.node(&request).ok_or_else(|| refuse(StatusCode::GONE, "expired", "That request has expired."))?;
+            let (grant, token) = host.store.allow(&name, Some(node), addr, permissions).map_err(failed)?;
             host.pairing.answer(&request, Outcome::Allowed { grant: grant.id, token });
+            if let Some(addr) = addr.filter(|_| link) {
+                host.link(vec![Link::new(addr, &name, "")]);
+            }
         }
         Action::Deny { request } => host.pairing.answer(&request, Outcome::Denied),
+        Action::Link { devices } => host.link(devices.into_iter().map(|l| Link { at: crate::store::now(), gone: false, ..l }).collect()),
+        Action::Unlink { addr } => host.unlink(addr),
         Action::Revoke { device } => {
             host.revoke(&device).map_err(failed)?;
         }
@@ -512,6 +604,7 @@ pub fn router(host: Arc<Host>) -> Router {
         .route("/api/pair/wait", post(pair_wait))
         .route("/api/session", get(socket))
         .route("/api/devices", get(devices))
+        .route("/api/links", post(compare))
         .route("/api/files", post(upload).layer(DefaultBodyLimit::disable()))
         .nest("/api/admin", admin)
         .fallback(page)
@@ -523,9 +616,11 @@ pub fn router(host: Arc<Host>) -> Router {
 /// so its listeners follow it; loopback always works for setup.
 pub async fn serve(host: Arc<Host>) -> Result<()> {
     let app = router(host.clone()).into_make_service_with_connect_info::<SocketAddr>();
+    let keeping = host.clone();
     let local = TcpListener::bind((Ipv4Addr::LOCALHOST, port())).await?;
     let mut tasks = tokio::task::JoinSet::new();
     tasks.spawn(axum::serve(local, app.clone()).into_future());
+    tasks.spawn(async move { links::keep(keeping).await; Ok(()) });
     let mut bound: HashMap<IpAddr, tokio::task::AbortHandle> = HashMap::new();
     loop {
         let status = tailnet::status().await;

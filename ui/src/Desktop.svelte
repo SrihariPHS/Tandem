@@ -36,7 +36,7 @@
       <button class="button wide" onclick={openBrowser}>Open in the browser</button>
     </main>
   {:else if pairing}
-    <Pair addr={pairing.addr} code={pairing.code} onpaired={view} onback={() => (pairing = undefined)} />
+    <Pair {token} addr={pairing.addr} code={pairing.code} onpaired={view} onback={() => (pairing = undefined)} />
   {:else}
     <Home local={token} onshare={() => {}} onopen={view} onpair={(addr, code) => (pairing = { addr, ...(code ? { code } : {}) })} />
   {/if}

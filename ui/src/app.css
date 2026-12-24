@@ -8,6 +8,7 @@
   --soft: light-dark(#5a6168, #a2a9b0);
   --line: light-dark(#dcdfe2, #2c3135);
   --live: light-dark(#c8420a, #ff7a40);
+  --on: light-dark(#1c7a50, #4cc38a);
   --live-wash: light-dark(#ffeee6, #33201a);
   --bad: light-dark(#b3261e, #ff8a80);
   --safe-top: var(--inset-top, env(safe-area-inset-top, 0px));

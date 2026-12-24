@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Tandem 2",
+  "productName": "Tandem",
   "version": "2.0.0",
   "identifier": "com.srihari.tandem.desktop",
   "build": { "frontendDist": "../../ui/dist" },

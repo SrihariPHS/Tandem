@@ -3,11 +3,13 @@
 //! Only a hash of each controller's token is stored. A grant is also tied to the
 //! Tailscale node that paired, so a copied token is useless from another machine.
 
+use crate::links::{self, Link};
 use anyhow::{Context, Result};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    net::IpAddr,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -47,6 +49,9 @@ pub struct Grant {
     token_hash: String,
     /// Tailscale's stable node ID. `None` only for a loopback pairing.
     pub node: Option<String>,
+    /// Where it connects from, so unlinking a device also ends what it was allowed.
+    #[serde(default)]
+    pub addr: Option<IpAddr>,
     pub permissions: Permissions,
     pub created: u64,
     #[serde(default)]
@@ -62,6 +67,7 @@ struct Data {
     /// The master switch: off means nobody can connect.
     enabled: bool,
     grants: Vec<Grant>,
+    links: Vec<Link>,
 }
 
 pub struct Store {
@@ -107,6 +113,7 @@ impl Store {
                 admin_token: random_hex(32),
                 enabled: true,
                 grants: vec![],
+                links: vec![],
             },
             Err(e) => return Err(e.into()),
         };
@@ -170,13 +177,14 @@ impl Store {
     }
 
     /// Adds a controller and returns its token, which is never stored or shown again.
-    pub fn allow(&self, name: &str, node: Option<String>, permissions: Permissions) -> Result<(Grant, String)> {
+    pub fn allow(&self, name: &str, node: Option<String>, addr: Option<IpAddr>, permissions: Permissions) -> Result<(Grant, String)> {
         let token = random_hex(32);
         let grant = Grant {
             id: random_hex(8),
             name: clean_name(name),
             token_hash: hash(&token),
             node,
+            addr,
             permissions: permissions.possible(),
             created: now(),
             last_seen: now(),
@@ -189,6 +197,53 @@ impl Store {
         let hashed = hash(token);
         let grant = self.data.read().grants.iter().find(|g| same(&g.token_hash, &hashed)).cloned()?;
         (grant.node.as_deref() == node).then_some(grant)
+    }
+
+    /// Devices allowed by an earlier version have no address saved yet.
+    pub fn located(&self, id: &str, addr: IpAddr) {
+        let _ = self.update(|d| {
+            if let Some(g) = d.grants.iter_mut().find(|g| g.id == id) {
+                g.addr = Some(addr);
+            }
+        });
+    }
+
+    pub fn links(&self) -> Vec<Link> {
+        self.data.read().links.clone()
+    }
+
+    /// `None` when nothing was new, otherwise the grants that ended with it.
+    pub fn merge_links(&self, new: Vec<Link>, me: Option<IpAddr>) -> Result<Option<Vec<String>>> {
+        let was = self.links();
+        let mut next = was.clone();
+        if !links::merge(&mut next, new, me) {
+            return Ok(None);
+        }
+        self.update(|d| {
+            // Again, in case another device's list arrived in between.
+            let had: Vec<IpAddr> = d.links.iter().filter(|l| !l.gone).map(|l| l.addr).collect();
+            links::merge(&mut d.links, next, me);
+            let lost: Vec<IpAddr> = had.into_iter().filter(|a| !d.links.iter().any(|l| l.addr == *a && !l.gone)).collect();
+            let (ended, kept) = std::mem::take(&mut d.grants).into_iter().partition(|g: &Grant| g.addr.is_some_and(|a| lost.contains(&a)));
+            d.grants = kept;
+            Some(ended.into_iter().map(|g| g.id).collect())
+        })
+    }
+
+    /// Keeps what a linked device calls itself, for when it is offline.
+    pub fn learn(&self, addr: IpAddr, id: &str, name: &str) {
+        if self.data.read().links.iter().any(|l| l.addr == addr && (l.id != id || l.name != name)) {
+            let _ = self.update(|d| {
+                for l in d.links.iter_mut().filter(|l| l.addr == addr) {
+                    (l.id, l.name) = (id.into(), name.into());
+                }
+            });
+        }
+    }
+
+    /// Lets a browser on this computer list your devices, and nothing else.
+    pub fn list_key(&self) -> String {
+        hash(&format!("list {}", self.admin_token()))
     }
 
     pub fn seen(&self, id: &str) {
@@ -246,7 +301,7 @@ mod tests {
     fn a_token_only_works_from_the_node_that_paired() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
-        let (grant, token) = store.allow("Phone", Some("node-a".into()), Permissions::default()).unwrap();
+        let (grant, token) = store.allow("Phone", Some("node-a".into()), None, Permissions::default()).unwrap();
         assert_eq!(store.verify(&token, Some("node-a")).unwrap().id, grant.id);
         assert!(store.verify(&token, Some("node-b")).is_none());
         assert!(store.verify(&token, None).is_none());
@@ -258,7 +313,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (id, token) = {
             let store = Store::open(dir.path()).unwrap();
-            let (g, t) = store.allow("Phone", None, Permissions::default()).unwrap();
+            let (g, t) = store.allow("Phone", None, None, Permissions::default()).unwrap();
             (g.id, t)
         };
         let store = Store::open(dir.path()).unwrap();
@@ -272,7 +327,7 @@ mod tests {
     fn the_token_itself_is_never_written() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(dir.path()).unwrap();
-        let (_, token) = store.allow("Phone", None, Permissions::default()).unwrap();
+        let (_, token) = store.allow("Phone", None, None, Permissions::default()).unwrap();
         let raw = std::fs::read_to_string(dir.path().join("tandem.json")).unwrap();
         assert!(!raw.contains(&token));
     }
@@ -283,5 +338,18 @@ mod tests {
         std::fs::write(dir.path().join("tandem.json"), "{oops").unwrap();
         assert!(Store::open(dir.path()).is_err());
         assert_eq!(std::fs::read_to_string(dir.path().join("tandem.json")).unwrap(), "{oops");
+    }
+
+    #[test]
+    fn unlinking_a_device_also_ends_its_access() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let addr = IpAddr::from([100, 64, 0, 9]);
+        let (_, token) = store.allow("Phone", Some("n".into()), Some(addr), Permissions::default()).unwrap();
+        let link = Link { at: 5, ..Link::new(addr, "Phone", "android") };
+        store.merge_links(vec![link.clone()], None).unwrap();
+        assert!(store.verify(&token, Some("n")).is_some());
+        assert_eq!(store.merge_links(vec![Link { at: 6, gone: true, ..link }], None).unwrap().unwrap().len(), 1);
+        assert!(store.verify(&token, Some("n")).is_none());
     }
 }

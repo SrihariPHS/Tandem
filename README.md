@@ -14,6 +14,8 @@ See and use your own computers and Android phones from any of your devices, over
 2. Open Tandem on the computer and follow the steps it shows.
 3. Choose **Add a device** and point the phone's camera at the square code.
 
+Devices you add are linked: each can use the others without asking again, and every list shows which are online or offline. Unlink one on any computer and it is unlinked from all of them. Only devices signed in to your own Tailscale account can be linked.
+
 The phone needs no app: the code opens Tandem in the browser. Add it to the home screen to keep it handy.
 
 It works the other way too. In Tandem on a Mac or Windows PC, choose **Other devices** to see and use your other computers and Android phones, each in its own window. An Android phone needs the app: open it and choose **This phone**. On Linux, **Other devices** opens in the browser.

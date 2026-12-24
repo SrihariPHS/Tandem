@@ -138,7 +138,8 @@ fn show(app: &AppHandle) -> tauri::Result<()> {
         w.show()?;
         return w.set_focus();
     }
-    let token = app.state::<Arc<Host>>().store.admin_token();
+    let store = &app.state::<Arc<Host>>().store;
+    let (token, list_key) = (store.admin_token(), store.list_key());
     let port = server::port();
     let url = format!("http://127.0.0.1:{port}/#local={token}").parse().expect("a valid local address");
     let (opener, opening) = (app.clone(), app.clone());
@@ -154,7 +155,7 @@ fn show(app: &AppHandle) -> tauri::Result<()> {
                 "/window" if ours => view(&opening, to),
                 "/browser" if ours => {
                     use tauri_plugin_opener::OpenerExt;
-                    let _ = opening.opener().open_url(format!("http://127.0.0.1:{port}/#devices"), None::<&str>);
+                    let _ = opening.opener().open_url(format!("http://127.0.0.1:{port}/#devices&list={list_key}"), None::<&str>);
                 }
                 _ => return ours,
             }

@@ -20,6 +20,11 @@ class PairedList {
     this.list = [p, ...this.list.filter((o) => o.id !== p.id)];
     this.#save();
   }
+  /** Joins the end, so nothing already on the list moves. */
+  add(p: Paired) {
+    this.list = [...this.list.filter((o) => o.id !== p.id), p];
+    this.#save();
+  }
   change(id: string, part: Partial<Paired>) {
     this.list = this.list.map((p) => (p.id === id ? { ...p, ...part } : p));
     this.#save();

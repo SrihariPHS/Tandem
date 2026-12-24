@@ -7,7 +7,7 @@ export interface HostState {
 /** A computer this device has been allowed to use. */
 export interface Paired { id: string; name: string; os: string; addr: string; token: string; lastUsed: number }
 /** A device on the owner's tailnet. */
-export interface Listed { id?: string; name: string; os: string; addr: string; online: boolean; tandem: boolean }
+export interface Listed { id?: string; name: string; os: string; addr: string; online: boolean; tandem: boolean; /** One of your devices that may use each other. */ linked?: boolean; /** The device that gave this list. */ here?: boolean }
 export type InputEvent =
   | { k: "move"; x: number; y: number }
   | { k: "down" | "up"; b: 0 | 1 | 2; x: number; y: number }

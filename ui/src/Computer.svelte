@@ -6,17 +6,21 @@
 
   let { token, onback, onasked, onwatched }: { token: string; onback?: () => void; onasked?: () => void; onwatched?: (on: boolean) => void } = $props();
 
-  interface Device { id: string; name: string; permissions: Permissions; lastSeen: number }
+  interface Device { id: string; name: string; permissions: Permissions; lastSeen: number; linked: boolean }
   interface State {
     version: number; openAtLogin: boolean | null; name: string; os: string; enabled: boolean; tailscale: "ok" | "checking" | "notInstalled" | "signedOut" | "stopped"; address?: string;
     screenAllowed: boolean; inputAllowed: boolean; requests: { id: string; name: string }[];
-    code?: { digits: string; url: string; qr: string; expires: number };
+    code?: { digits: string; url: string; qr: string; expires: number; link: boolean };
+    links: { addr: string; name: string }[];
     sessions: { id: string; grant: string; name: string; viewing: boolean }[]; devices: Device[];
   }
 
   let now = $state<State>();
   let lost = $state(false);
   let commands = $state(false);
+  let link = $state(true);
+  /** The linked device they are about to unlink. */
+  let parting = $state("");
   let skipped = $state(false);
   /** They have been to the setting and it is still off. */
   let tried = $state(false);
@@ -81,9 +85,10 @@
         <h1>Let {r.name} use this {it}?</h1>
         <p>It will be able to see this screen and {android ? "tap and type on it" : "use the mouse and keyboard"}, even when you’re away. Only allow a device you know.</p>
         {#if !android}<label class="switch"><span>Also let it run commands</span><input type="checkbox" role="switch" bind:checked={commands} /></label>{/if}
+        <label class="switch"><span>Link it with all my devices<small>Your linked devices can all use each other without asking again.</small></span><input type="checkbox" role="switch" bind:checked={link} /></label>
         <div class="pair">
           <button class="button quiet" onclick={() => act({ do: "deny", request: r.id })}>Don’t allow</button>
-          <button class="button" onclick={() => { act({ do: "allow", request: r.id, permissions: { view: true, control: true, commands, clipboard: false, files: false } }); commands = false; }}>Allow</button>
+          <button class="button" onclick={() => { act({ do: "allow", request: r.id, link, permissions: { view: true, control: true, commands, clipboard: false, files: false } }); commands = false; link = true; }}>Allow</button>
         </div>
       </section>
     {/each}
@@ -115,7 +120,7 @@
         <li class={{ done: now.screenAllowed, later: step < 2 }}>
           <h2>Let Tandem show the screen</h2>
           {#if step === 2}
-            <p class="soft">{android ? "Android asks every time you start sharing, and shows a notice until you stop. On newer phones, locking the phone stops it too." : now.os === "macos" ? "Your Mac will ask. Choose Open System Settings, switch on Tandem 2, then choose Quit & Reopen." : "Sign in to the desktop on this computer, then open Tandem there."}</p>
+            <p class="soft">{android ? "Android asks every time you start sharing, and shows a notice until you stop. On newer phones, locking the phone stops it too." : now.os === "macos" ? "Your Mac will ask. Choose Open System Settings, switch on Tandem, then choose Quit & Reopen." : "Sign in to the desktop on this computer, then open Tandem there."}</p>
             {#if android || now.os === "macos"}<button class="button" onclick={() => act({ do: "askScreen" })}>{android ? "Start sharing" : "Open the setting"}</button>{/if}
           {/if}
         </li>
@@ -125,7 +130,7 @@
             {#if now.os === "linux"}
               <p class="soft">This desktop doesn’t let Tandem use its mouse and keyboard, so your phone can look but not touch. To change that, sign out, choose a session called X11 or Xorg on the sign-in screen if there is one, and open Tandem again.</p>
             {:else}
-              <p class="soft">{android ? "In the list that opens, choose Tandem and switch it on. Without this, others can look but not touch." : `${now.os === "macos" ? "Your Mac will ask. Choose Open System Settings, then switch on Tandem 2." : "Switch on Tandem in the list that opens."} Without this, your phone can look but not touch.`}</p>
+              <p class="soft">{android ? "In the list that opens, choose Tandem and switch it on. Without this, others can look but not touch." : `${now.os === "macos" ? "Your Mac will ask. Choose Open System Settings, then switch on Tandem." : "Switch on Tandem in the list that opens."} Without this, your phone can look but not touch.`}</p>
               <button class="button" onclick={() => { act({ do: "askInput" }); tried = true; }}>Open the setting</button>
             {/if}
             {#if android && tried}
@@ -155,10 +160,31 @@
               <p class="digits" aria-label={[...now.code.digits].join(" ")}>{now.code.digits.slice(0, 3)} {now.code.digits.slice(3)}</p>
               <button class="link" onclick={() => act({ do: "cancelCode" })}>Cancel</button>
             </div>
+            {#if !android}<label class="switch"><span>Link it with all my devices<small>Your linked devices can all use each other without asking again. Changing this makes a new code.</small></span><input type="checkbox" role="switch" checked={now.code.link} onchange={(e) => act({ do: "newCode", link: e.currentTarget.checked })} /></label>{/if}
           </section>
         {:else}
-          <button class={["button wide", { quiet: now.devices.length > 0 }]} onclick={() => act({ do: "newCode" })}>Add a device</button>
+          <button class={["button wide", { quiet: now.devices.length > 0 }]} onclick={() => act({ do: "newCode", link: true })}>Add a device</button>
         {/if}
+      {/if}
+
+      {#if now.links.length}
+        <section>
+          <h2>Linked devices</h2>
+          <p class="soft">These and this {it} can all use each other without asking.</p>
+          <ul>
+            {#each now.links as l (l.addr)}
+              <li>
+                <div class="device"><b>{l.name}</b><button class="link" onclick={() => (parting = parting === l.addr ? "" : l.addr)}>Unlink</button></div>
+                {#if parting === l.addr}
+                  <div class="options">
+                    <p class="soft">None of your linked devices will be able to use {l.name}, and it won’t be able to use them, until you connect it again.</p>
+                    <button class="button quiet wide remove" onclick={() => { act({ do: "unlink", addr: l.addr }); parting = ""; }}>Unlink {l.name}</button>
+                  </div>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        </section>
       {/if}
 
       {#if now.devices.length}
@@ -175,7 +201,8 @@
                     {#each options as [key, label, note] (key)}
                       <label class="switch"><span>{label}{#if note}<small>{note}</small>{/if}</span><input type="checkbox" role="switch" checked={d.permissions[key]} onchange={(e) => permit(d, { [key]: e.currentTarget.checked })} /></label>
                     {/each}
-                    <button class="button quiet wide remove" onclick={() => act({ do: "revoke", device: d.id })}>Remove {d.name}</button>
+                    {#if d.linked}<p class="soft">To stop it using this {it}, unlink it above.</p>
+                    {:else}<button class="button quiet wide remove" onclick={() => act({ do: "revoke", device: d.id })}>Remove {d.name}</button>{/if}
                   </div>
                 {/if}
               </li>
@@ -201,6 +228,7 @@
   .live { background: var(--live-wash); padding: 1.4rem; border-radius: 24px; }
   .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem; }
   .code { grid-template-columns: 180px 1fr; align-items: center; gap: 1.4rem; }
+  .code .switch { grid-column: 1 / -1; text-align: left; }
   .qr { background: #fff; padding: 8px; border-radius: 14px; }
   .qr :global(svg) { display: block; width: 100%; height: auto; }
   .digits { font-size: 2rem; font-weight: 700; letter-spacing: 0.06em; font-variant-numeric: tabular-nums; }

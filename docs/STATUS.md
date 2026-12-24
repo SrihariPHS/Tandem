@@ -8,6 +8,7 @@ Read this first when resuming. Update it whenever something is verified.
 - **Media: libwebrtc** through LiveKit's maintained crate (Apache-2.0). It gives capture, hardware H.264, congestion control and DTLS encryption on macOS, Windows and Linux.
 - **Phones use a web interface**, so an iPhone needs nothing installed. Native shells wrap the same files.
 - **Identity comes from Tailscale** (`tailscale whois`), plus a per-device token tied to the paired node.
+- **Linked devices** keep one shared list with no server (`links.rs`). A list is taken only from a device already on it, as identified by Tailscale, and a computer also requires the same account. The newest decision wins, so unlinking reaches everyone. Being on the same Tailscale is never enough by itself: accounts often hold other people's machines. Android cannot ask Tailscale who is calling, so it relies on the address and learns its links when sharing starts.
 - Port 48800 and a separate settings folder, so the old Tandem (48480, 47474, 48474) keeps running untouched.
 - `main` keeps the previous version. Rolling back means not installing the new one.
 

@@ -1,13 +1,14 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
   import Sheet from "./Sheet.svelte";
-  import { listDevices } from "./lib/api";
+  import { listDevices, pair } from "./lib/api";
   import { forget } from "./lib/connection.svelte";
   import { canShare, inApp, parseCode, scan } from "./lib/native";
   import { paired } from "./lib/paired.svelte";
-  import type { Listed, Paired } from "./lib/types";
+  import { rows } from "./lib/devices";
+  import type { Listed } from "./lib/types";
 
-  let { onopen, onpair, onshare, local }: { /** The settings key, when this is the desktop app and can ask its own computer. */ local?: string; onshare: () => void; onopen: (id: string) => void; onpair: (addr: string, code?: string) => void } = $props();
+  let { onopen, onpair, onshare, local }: { /** A key for this computer’s own Tandem, when it can be asked. */ local?: string; onshare: () => void; onopen: (id: string) => void; onpair: (addr: string, code?: string) => void } = $props();
 
   let listed = $state<Listed[]>();
   let looking = $state(true);
@@ -24,12 +25,23 @@
     listed = await Promise.any(from.map(listDevices)).catch(() => listed);
     for (const d of listed ?? []) if (d.id && paired.get(d.id)) paired.change(d.id, { addr: d.addr, name: d.name });
     looking = false;
+    join();
+  }
+
+  /** Linked devices already allow this one, so nobody is asked anything. */
+  const joined = new Set<string>();
+  async function join() {
+    for (const d of listed ?? []) {
+      if (!d.linked || !d.tandem || !d.id || (local && d.here) || paired.get(d.id) || joined.has(d.id)) continue;
+      joined.add(d.id);
+      const p = await pair(d.addr, undefined, AbortSignal.timeout(10_000), true).catch(() => undefined);
+      if (p) paired.add(p);
+    }
   }
   $effect(() => {
     look();
-    if (!local) return;
-    // A device appears here within moments of Tandem opening on it.
-    const again = setInterval(() => document.hidden || look(), 6000);
+    // Online and offline stay true while this page is being looked at, and cost nothing otherwise.
+    const again = setInterval(() => document.hidden || look(), local ? 6000 : 10_000);
     return () => clearInterval(again);
   });
 
@@ -42,23 +54,15 @@
     if (found) onpair(found.addr, found.code);
   }
 
-  const status = (p: Paired) => {
-    if (!listed) return looking ? "" : "Can’t tell if it’s awake";
-    if (listed.some((d) => d.id === p.id)) return "Ready";
-    const found = listed.find((d) => d.addr === p.addr);
-    // The computer that answered doesn't list itself.
-    if (!found) return "Ready";
-    if (!found.online) return "Asleep or switched off";
-    return p.os === "android" ? "Not sharing. Open Tandem there and share its screen" : "Tandem isn’t open there";
-  };
-  const unpaired = $derived((listed ?? []).filter((d) => d.tandem && d.id && !paired.get(d.id)));
-  const without = $derived((listed ?? []).filter((d) => d.online && !d.tandem));
+  const mine = $derived(rows(paired.list, listed, looking, !!local));
+  const unpaired = $derived((listed ?? []).filter((d) => d.tandem && d.id && !d.here && !d.linked && !paired.get(d.id)));
+  const without = $derived((listed ?? []).filter((d) => d.online && !d.tandem && !d.linked));
   const system: Record<string, string> = { macos: "Mac", macOS: "Mac", windows: "Windows", linux: "Linux", android: "Android", iOS: "iPhone or iPad" };
 </script>
 
 {#snippet nearby()}
   <section>
-    <h2>{paired.list.length ? "Also has Tandem" : "Ready to connect"}</h2>
+    <h2>{mine.length ? "Also has Tandem" : "Ready to connect"}</h2>
     <ul>
       {#each unpaired as d (d.id)}
         <li>
@@ -74,10 +78,10 @@
 
 <svelte:document onvisibilitychange={() => !document.hidden && look()} />
 
-{#if local && (guide || (!paired.list.length && !unpaired.length))}
+{#if local && (guide || (!mine.length && !unpaired.length))}
 <main class="page">
   {#if guide}<button class="link back" onclick={() => (guide = false)}>Back to your devices</button>{/if}
-  <h1>{paired.list.length ? "Add another device" : "Use your other devices from here"}</h1>
+  <h1>{mine.length ? "Add another device" : "Use your other devices from here"}</h1>
   <ol>
     <li>Open Tandem on the other device. On an Android phone, also choose to share its screen.</li>
     <li>It appears here by itself. Choose it.</li>
@@ -88,7 +92,7 @@
   <p class="soft">An iPhone or iPad can use this computer, but Apple doesn’t let any app control one.</p>
   <button class="button quiet" onclick={() => (adding = true)}>Type its name instead</button>
 </main>
-{:else if guide || (!paired.list.length && !unpaired.length)}
+{:else if guide || (!mine.length && !unpaired.length)}
 <main class="page first">
   {#if guide}<button class="link back" onclick={() => (guide = false)}>Back to your devices</button>{/if}
   <svg class="scene" viewBox="0 0 320 210" aria-hidden="true">
@@ -107,7 +111,7 @@
       <path d="M202 112V97h15M247 97h15v15M262 142v15h-15M217 157h-15v-15" fill="none" stroke="#1c7a50" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" />
     </g>
   </svg>
-  <h1>{paired.list.length ? "Add another computer" : "Add your computer"}</h1>
+  <h1>{mine.length ? "Add another computer" : "Add your computer"}</h1>
   <ol>
     <li>Go to the computer and open Tandem.</li>
     <li>Choose <b>Add a device</b>. A square code appears.</li>
@@ -127,16 +131,17 @@
     {#if looking && !listed}<span class="spin soft" role="status" aria-label="Checking your devices"></span>{/if}
   </header>
 
-  {#if paired.list.length}
+  {#if mine.length}
     <ul>
-      {#each paired.list as p (p.id)}
+      {#each mine as r (r.key)}
         <li>
-          <button class="device" onclick={() => onopen(p.id)}>
-            <span class="glyph"><Icon name={p.os === "android" ? "phone" : "computer"} size={26} /></span>
-            <span class="text"><b>{p.name}</b><span class="soft">{status(p) || system[p.os] || p.os}</span></span>
-            <Icon name="next" size={20} />
+          <button class="device" disabled={!r.paired && r.state !== "online"} onclick={() => (r.paired && r.id ? onopen(r.id) : onpair(r.addr))}>
+            <span class="glyph"><Icon name={r.os === "android" || r.os === "iOS" ? "phone" : "computer"} size={26} /></span>
+            <span class="text"><b>{r.name}</b><span class="soft state"><i class={r.state} aria-hidden="true"></i>{r.note}</span></span>
+            {#if r.paired}<Icon name="next" size={20} />{/if}
           </button>
-          {#if editing}<button class="link" onclick={() => { forget(p.id); paired.remove(p.id); }}>Remove {p.name}</button>{/if}
+          {#if editing && r.linked}<p class="soft linked">Linked. To remove it, open Tandem on one of your computers and look under Linked devices.</p>
+          {:else if editing && r.id}<button class="link" onclick={() => { forget(r.id!); paired.remove(r.id!); }}>Remove {r.name}</button>{/if}
         </li>
       {/each}
     </ul>
@@ -153,7 +158,7 @@
   {/if}
   <footer>
     <button class="button quiet" onclick={() => (guide = true)}>Add a device</button>
-    {#if paired.list.length}<button class="link" onclick={() => (editing = !editing)}>{editing ? "Done" : "Edit list"}</button>{/if}
+    {#if mine.length}<button class="link" onclick={() => (editing = !editing)}>{editing ? "Done" : "Edit list"}</button>{/if}
   </footer>
 </main>
 {/if}
@@ -198,6 +203,12 @@
   .text { flex: 1; min-width: 0; display: grid; }
   .text b { font-weight: 630; overflow-wrap: anywhere; }
   .text .soft { font-size: 0.92rem; }
+  .state { display: flex; align-items: baseline; gap: 0.5rem; }
+  .state i { flex: none; width: 9px; height: 9px; border-radius: 50%; border: 2px solid currentColor; }
+  .state .online { background: var(--on); border-color: var(--on); }
+  .state .waiting { border-color: var(--on); }
+  .state .unknown { border-style: dotted; }
+  .linked { padding: 0.4rem 1.1rem 0; font-size: 0.92rem; }
   footer { display: flex; justify-content: space-between; align-items: center; }
   form { display: grid; gap: 0.7rem; }
   .seek { display: flex; align-items: center; gap: 0.7rem; }
