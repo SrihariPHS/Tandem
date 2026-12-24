@@ -56,7 +56,7 @@ export class Host {
 export const post = (path, body, headers = {}) => fetch(BASE + path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
 
 export async function browser(kind = "chrome") {
-  return kind === "webkit" ? webkit.launch(process.env.WEBKIT ? { executablePath: process.env.WEBKIT } : {}) : chromium.launch({ channel: process.env.CHROME_CHANNEL ?? "chrome" });
+  return kind === "webkit" ? webkit.launch(process.env.WEBKIT ? { executablePath: process.env.WEBKIT } : {}) : chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: process.env.CHROME_CHANNEL ?? "chrome" });
 }
 
 export async function phone(b, landscape = false) {

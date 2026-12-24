@@ -35,7 +35,7 @@ Read this first when resuming. Update it whenever something is verified.
 | macOS | Real viewing on a Mac mini M4. Control against the test screen only | Chrome verified. Safari not yet |
 | Windows | Real desktop in CI: picture, clicking, typing, accents, clipboard, terminal | Any modern browser, unverified |
 | Linux X11 | Real desktop in CI: the same | Chrome verified in CI |
-| Linux Wayland | Written, never run. The desktop asks for consent each time | Same as above |
+| Linux Wayland | Sway in a container, with no keyboard attached: picture, clicking, typing, accents, clipboard. The consent prompt was answered by configuration. GNOME and KDE Plasma do not offer the input route Tandem uses, so it reports them as view only; checked against Weston, not against either desktop | Same as above |
 | Android | Emulator, Android 15: consent, picture, tapping, swiping, scrolling, typing with accents, Back/Home/Recent, rotation, copying to it, losing touch permission, a stalled app, removal, Stop sharing. No terminal or files | Emulator: pairing, picture, terminal, keyboard |
 | iPhone, iPad | iOS lets no app control it | Simulator: pairing, picture, terminal, keyboard |
 
@@ -68,5 +68,6 @@ Website: no axe violations at 1440 and 390 wide, no sideways scrolling from 320 
 - Physical phones: hardware encoding on Android, heat, battery, radio delay, the camera scan.
 - Two real machines over Tailscale, including a relayed connection.
 - Sessions of hours, sleep and wake, changing network on a real phone.
-- The desktop window on Windows and Linux, Safari on a Mac, and Wayland. On a Mac the window opens, survives closing, stays a single copy, comes forward when a device asks, and quits cleanly. Real viewing through the app needs its owner to allow Screen Recording and Accessibility.
+- Safari on a Mac, and GNOME or KDE Plasma on Wayland. Controlling those two needs the RemoteDesktop portal, which is not written.
+- Real viewing through the desktop app. Its window opens, survives closing, stays a single copy and comes back on macOS, Windows 11 (the installer built for commit 4de0f46, x64 emulated on ARM) and Linux (X11 and Wayland). The Windows uninstaller removes the app and its sign-in entry but leaves its settings folders. On a Mac the window also comes forward when a device asks, and quits cleanly. There, viewing needs its owner to allow Screen Recording and Accessibility.
 - Signed installers, which need an Apple certificate and a Windows one.

@@ -23,7 +23,9 @@ enum Command {
 pub fn allowed() -> bool {
     #[cfg(target_os = "macos")]
     return unsafe { objc2_application_services::AXIsProcessTrusted() };
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    return super::wayland::desktop_lets_us_in();
+    #[cfg(windows)]
     true
 }
 
@@ -53,9 +55,15 @@ fn sender() -> &'static mpsc::Sender<Command> {
 
 fn drive(rx: mpsc::Receiver<Command>) {
     let mut enigo: Option<Enigo> = None;
+    #[cfg(target_os = "linux")]
+    let mut _spare = None;
     let mut carry = (0.0f64, 0.0f64);
     while let Ok(command) = rx.recv() {
         if enigo.is_none() {
+            #[cfg(target_os = "linux")]
+            if _spare.is_none() {
+                _spare = super::wayland::plug_in();
+            }
             // Retried for each event: permission may be granted at any moment.
             match Enigo::new(&settings()) {
                 Ok(e) => enigo = Some(e),
@@ -76,6 +84,10 @@ fn drive(rx: mpsc::Receiver<Command>) {
         if let Err(err) = result {
             tracing::debug!("input failed: {err}");
             enigo = None; // The display server may have restarted.
+            #[cfg(target_os = "linux")]
+            {
+                _spare = None;
+            }
         }
     }
 }

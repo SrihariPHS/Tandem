@@ -27,7 +27,7 @@ On a server without a desktop, `tandem run` shares the terminal, and `tandem pai
 | macOS 13+ | Yes | Browser |
 | Windows 10+ | Yes | Browser |
 | Linux with X11 | Yes | Browser |
-| Linux with Wayland | The desktop asks each time you connect | Browser |
+| Linux with Wayland | The desktop asks each time you connect. Mouse and keyboard work on sway-style desktops. GNOME and KDE Plasma can only be viewed | Browser |
 | Android 10+ | With the app. Android asks each time you start sharing, and newer versions stop when the phone locks. No terminal or files | Browser or app |
 | iPhone, iPad | Apple lets no app control these | Safari or app |
 

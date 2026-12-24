@@ -13,6 +13,9 @@ let host, b, p, app;
 
 /** A plain green window with a text box, using what each system already has. */
 function open() {
+  if (process.env.WAYLAND_DISPLAY) {
+    return spawn("foot", ["-o", "colors.background=00ff00", "-o", "colors.foreground=000000", "-W", "80x24", "sh", "-c", `cat > ${file}`], { stdio: "inherit" });
+  }
   if (process.platform === "linux") {
     return spawn("xterm", ["-bg", "#00ff00", "-fg", "black", "-fa", "Monospace", "-geometry", "100x30+100+100", "-e", "sh", "-c", `cat > ${file}`], { stdio: "inherit" });
   }

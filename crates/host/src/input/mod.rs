@@ -4,6 +4,8 @@ use serde::Deserialize;
 
 #[cfg(not(target_os = "android"))]
 mod desktop;
+#[cfg(target_os = "linux")]
+mod wayland;
 #[cfg(not(target_os = "android"))]
 pub use desktop::*;
 #[cfg(target_os = "android")]

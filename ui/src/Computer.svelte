@@ -119,8 +119,12 @@
         <li class={{ done: now.inputAllowed, later: step < 3 }}>
           <h2>{android ? "Let Tandem tap and type" : "Let Tandem use the mouse and keyboard"}</h2>
           {#if step === 3}
-            <p class="soft">{android ? "In the list that opens, choose Tandem and switch it on. Without this, others can look but not touch." : `Switch on ${now.os === "macos" ? "Tandem 2" : "Tandem"} in the list that opens. Without this, your phone can look but not touch.`}</p>
-            <button class="button" onclick={() => { act({ do: "askInput" }); tried = true; }}>Open the setting</button>
+            {#if now.os === "linux"}
+              <p class="soft">This desktop doesn’t let Tandem use its mouse and keyboard, so your phone can look but not touch. To change that, sign out, choose a session called X11 or Xorg on the sign-in screen if there is one, and open Tandem again.</p>
+            {:else}
+              <p class="soft">{android ? "In the list that opens, choose Tandem and switch it on. Without this, others can look but not touch." : `Switch on ${now.os === "macos" ? "Tandem 2" : "Tandem"} in the list that opens. Without this, your phone can look but not touch.`}</p>
+              <button class="button" onclick={() => { act({ do: "askInput" }); tried = true; }}>Open the setting</button>
+            {/if}
             {#if android && tried}
               <p class="soft">Did it say access was denied? Android does that to apps from outside the Play Store. Open <b>App info</b>, tap the three dots at the top, choose <b>Allow restricted settings</b>, then come back and try again.</p>
               <button class="button quiet" onclick={appInfo}>Open App info</button>
