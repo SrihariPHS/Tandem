@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { appInfo } from "./lib/native";
   import { untrack } from "svelte";
   import { call } from "./lib/api";
   import type { Permissions } from "./lib/types";
@@ -17,6 +18,8 @@
   let lost = $state(false);
   let commands = $state(false);
   let skipped = $state(false);
+  /** They have been to the setting and it is still off. */
+  let tried = $state(false);
   let open = $state("");
   const LOCAL = "127.0.0.1";
 
@@ -117,7 +120,11 @@
           <h2>{android ? "Let Tandem tap and type" : "Let Tandem use the mouse and keyboard"}</h2>
           {#if step === 3}
             <p class="soft">{android ? "In the list that opens, choose Tandem and switch it on. Without this, others can look but not touch." : "Switch on Tandem in the list that opens. Without this, your phone can look but not touch."}</p>
-            <button class="button" onclick={() => act({ do: "askInput" })}>Open the setting</button>
+            <button class="button" onclick={() => { act({ do: "askInput" }); tried = true; }}>Open the setting</button>
+            {#if android && tried}
+              <p class="soft">Did it say access was denied? Android does that to apps from outside the Play Store. Open <b>App info</b>, tap the three dots at the top, choose <b>Allow restricted settings</b>, then come back and try again.</p>
+              <button class="button quiet" onclick={appInfo}>Open App info</button>
+            {/if}
           {/if}
         </li>
       </ol>

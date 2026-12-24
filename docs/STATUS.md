@@ -17,37 +17,54 @@ Read this first when resuming. Update it whenever something is verified.
 - Browsers claim H.264 level 3.1. Without lifting it, encoders limit 1080p.
 - enigo maps absolute positions to the main monitor only on Windows, so pointer moves use `SendInput` directly.
 
+- WebRTC on Android finds its native functions by name. Without LiveKit's `configure_jni_symbols` the app dies when the first viewer connects.
+- WebRTC offers H.264 on every Android phone, even one with no H.264 chip, and then sends nothing. The phone reports what it can encode.
+- Android 13 and later deny the accessibility switch to apps from outside the Play Store until **Allow restricted settings** is chosen in App info. `adb install` hides this. Setup explains it.
+- On Windows, WebRTC ignores the loopback adapter, so tests need a real network adapter.
+- The phone keyboard covers a fixed page. `lib/keyboard.svelte.ts` measures what is left.
+- A frozen machine closes no connection. The viewer asks for a sign of life every 5 seconds.
+- Tests must not open the owner's own shell: it writes to their history, and two starting together wait on its lock.
+
 ## Host and viewer matrix
 
-"Real" means a real desktop. "Test screen" means the built-in synthetic display. CI means a disposable GitHub machine.
+"Real" means a real desktop. "Test screen" means the built-in synthetic display. CI means a disposable GitHub machine. No physical phone has been tested.
 
 | | See and control it | Use it to control others |
 |---|---|---|
-| macOS | Real viewing on a Mac mini M4. Control only against the test screen: this Mac has not granted Accessibility | Chrome verified. Safari not yet |
-| Windows | Compiles and lints in CI. Not yet run | Any modern browser, unverified |
-| Linux X11 | Real capture and typing seen in CI; clicking and clipboard fixes await a run | Chrome verified in CI |
+| macOS | Real viewing on a Mac mini M4. Control against the test screen only | Chrome verified. Safari not yet |
+| Windows | Real desktop in CI: picture, clicking, typing, accents, clipboard, terminal | Any modern browser, unverified |
+| Linux X11 | Real desktop in CI: the same | Chrome verified in CI |
 | Linux Wayland | Written, never run. The desktop asks for consent each time | Same as above |
-| Android | Not possible yet | App written, not yet built |
-| iPhone, iPad | iOS lets no app control it | App builds for the simulator, not yet opened |
+| Android | Emulator, Android 15: consent, picture, tapping, swiping, scrolling, typing with accents, Back/Home/Recent, rotation, copying to it, losing touch permission, a stalled app, removal, Stop sharing. No terminal or files | Emulator: pairing, picture, terminal, keyboard |
+| iPhone, iPad | iOS lets no app control it | Simulator: pairing, picture, terminal, keyboard |
 
-No physical phone has been tested.
-
-## Measured so far
+## Measured
 
 Mac mini M4, viewer in Chrome on the same Mac, so radio time is excluded.
 
-- Host file: 17.8 MB. Idle: 0% CPU, 12 to 14 MB.
-- Tap to picture: 407 to 553 ms median. First pairing and picture: 0.4 to 1.5 s.
-- Screen to eye: 46 to 89 ms median, 117 to 149 ms at the 95th percentile.
-- While viewing: 3.3 to 4.1% CPU, 47 to 62 MB, hardware H.264, about 6 ms to encode a frame.
-- The picture returns about 0.65 s after a restarted host answers.
+- Idle: 0% CPU, 11 MB. While viewing: 13% of one core, 55 MB, hardware H.264, 5.7 ms to encode a frame. Afterwards: 0%, 39 MB.
+- Tap to picture: 251 ms median, 297 ms worst. First pairing and picture: 1.9 s.
+- Screen to eye: 39 ms median, 64 ms at the 95th percentile, at 52 fps (limited by the test screen's own clock).
+- A restarted host is seen again in about 0.5 s. A frozen one is noticed within 10 s.
 
-These benchmark runs were held near 17 fps by macOS slowing timers in the shell that ran them. Figures at 60 fps are still owed.
+Linux CI machine, software encoding, with the network made worse on purpose:
+
+| | Frames per second | Screen to eye |
+|---|---|---|
+| Good Wi-Fi | 45 to 60 | 62 to 94 ms |
+| Phone signal | 46 to 60 | 93 to 117 ms |
+| Poor signal: 1.5 Mbps, 3% loss, 180 ms round trip | about 25 | 160 to 169 ms |
+
+After 20 seconds with no signal the picture returns in 3.4 to 4.0 s. Opening on a poor signal takes about 7 s, which is too long and unexplained so far.
+
+Emulator timings are not reported: its encoder and decoder are software on a shared Mac.
 
 Website: no axe violations at 1440 and 390 wide, no sideways scrolling from 320 to 1440, main content in 0.7 s on a throttled phone.
 
 ## Still to prove
 
-- Bad networks (`e2e/network.mjs`), long sessions, sleep and wake, changing network, battery use.
-- The desktop window on all three systems, both phone apps, and Safari.
+- Physical phones: hardware encoding on Android, heat, battery, radio delay, the camera scan.
+- Two real machines over Tailscale, including a relayed connection.
+- Long sessions, sleep and wake, changing network on a real phone.
+- The desktop window on all three systems, Safari and Wayland.
 - Signed installers, which need an Apple certificate and a Windows one.

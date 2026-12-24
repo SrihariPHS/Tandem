@@ -147,6 +147,7 @@ class MainActivity : Activity() {
             "bars" -> { bars(ask.optBoolean("dark")); tellInsets() }
             "tap" -> web.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             "share" -> answer(reply, runCatching { Native.start(filesDir.resolve("host").path, deviceName(), Phone(applicationContext)) }.getOrDefault(""))
+            "appInfo" -> startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
             "copy" -> getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Tandem", ask.optString("text")))
         }
     }

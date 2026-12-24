@@ -1,6 +1,6 @@
 # Tandem
 
-See and use your own computers from your phone, over [Tailscale](https://tailscale.com).
+See and use your own computers and Android phones from any of your devices, over [Tailscale](https://tailscale.com).
 
 - **Your screen, live.** Tap to click, drag to move around, pinch to zoom, hold to pick something up.
 - **Your terminal, still running.** Commands continue when you lock the phone or lose signal.
@@ -16,6 +16,8 @@ See and use your own computers from your phone, over [Tailscale](https://tailsca
 
 The phone needs no app: the code opens Tandem in the browser. Add it to the home screen to keep it handy.
 
+To use an Android phone from elsewhere, open the app on it and choose **This phone**.
+
 On a server without a desktop, `tandem run` shares the terminal, and `tandem pair --commands` shows a code to scan.
 
 ## What works where
@@ -26,7 +28,7 @@ On a server without a desktop, `tandem run` shares the terminal, and `tandem pai
 | Windows 10+ | Yes | Browser |
 | Linux with X11 | Yes | Browser |
 | Linux with Wayland | The desktop asks each time you connect | Browser |
-| Android | Not yet | Browser or app |
+| Android 10+ | With the app. Android asks each time you start sharing. No terminal or files | Browser or app |
 | iPhone, iPad | Apple lets no app control these | Safari or app |
 
 ## Privacy

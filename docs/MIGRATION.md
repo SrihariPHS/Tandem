@@ -19,5 +19,5 @@ Nothing is replaced. The new Tandem has its own app, settings folder (`Tandem 2`
 
 ## Not carried over yet
 
-- **Mirroring an Android phone by USB cable.** Keep the earlier Tandem, or use scrcpy.
+- **Mirroring an Android phone by USB cable.** The new app shares a phone over Tailscale instead. For a cable, keep the earlier Tandem or use scrcpy.
 - **The PocketDeck phone companion and `tandemctl` phone commands.** They are separate programs, and the new Tandem does not touch them.

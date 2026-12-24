@@ -2,7 +2,7 @@
  * What the phone apps add to the page. In a browser every call quietly does
  * nothing, or uses the browser's own version.
  */
-type Ask = { do: "scan" } | { do: "share" } | { do: "awake"; on: boolean } | { do: "bars"; dark: boolean } | { do: "tap" } | { do: "copy"; text: string };
+type Ask = { do: "scan" } | { do: "share" } | { do: "awake"; on: boolean } | { do: "bars"; dark: boolean } | { do: "tap" } | { do: "copy"; text: string } | { do: "appInfo" };
 
 const ios = (window as any).webkit?.messageHandlers?.tandem as { postMessage(m: Ask): Promise<unknown> } | undefined;
 const android = (window as any).TandemShell as { postMessage(m: string): void; onmessage: ((e: MessageEvent) => void) | null } | undefined;
@@ -33,6 +33,9 @@ const asked = (m: Ask) => new Promise<string | null>((r) => { answer = r; tell(m
 export const canShare = !!android;
 /** Starts this phone's host. Its page then works like a computer's own window. */
 export const share = () => asked({ do: "share" });
+
+/** Opens Android's own page about this app. */
+export const appInfo = () => tell({ do: "appInfo" });
 
 /** Reads "http://computer:48800/#pair=secret" from a scanned code. */
 export function parseCode(text: string): { addr: string; code: string } | undefined {
