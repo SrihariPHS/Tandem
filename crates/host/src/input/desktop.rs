@@ -14,6 +14,8 @@ use std::{
 #[derive(Debug)]
 enum Command {
     Move(i32, i32),
+    #[cfg(target_os = "linux")]
+    WaylandMove(f64, f64),
     Button(Button, Direction),
     Scroll(f64, f64),
     Key(u16, Direction),
@@ -76,6 +78,10 @@ fn drive(rx: mpsc::Receiver<Command>) {
         let Some(e) = enigo.as_mut() else { continue };
         let result = match command {
             Command::Move(x, y) => move_to(e, x, y),
+            #[cfg(target_os = "linux")]
+            Command::WaylandMove(x, y) => e.main_display().and_then(|(w, h)| {
+                move_to(e, pixel(w.max(1) as u32, x), pixel(h.max(1) as u32, y))
+            }),
             Command::Button(b, d) => e.button(b, d),
             Command::Scroll(dx, dy) => scroll(e, dx, dy, &mut carry),
             Command::Key(code, d) => e.raw(code, d),
@@ -163,6 +169,10 @@ impl Default for Hands {
     }
 }
 
+fn pixel(size: u32, fraction: f64) -> i32 {
+    (fraction.clamp(0.0, 1.0) * size.saturating_sub(1) as f64).round() as i32
+}
+
 impl Hands {
     fn with(tx: mpsc::Sender<Command>) -> Self {
         Self { tx, keys: HashSet::new(), buttons: HashSet::new() }
@@ -174,8 +184,13 @@ impl Hands {
 
     fn point(&self, d: &Display, x: f64, y: f64) {
         if x.is_finite() && y.is_finite() {
-            let at = |origin: i32, size: u32, f: f64| origin + (f.clamp(0.0, 1.0) * (size.max(1) - 1) as f64).round() as i32;
-            self.send(Command::Move(at(d.x, d.width, x), at(d.y, d.height, y)));
+            // The Wayland virtual pointer expects fractions of enigo's output mode.
+            // display-info may report logical pixels divided by the scale again.
+            #[cfg(target_os = "linux")]
+            if d.x == 0 && d.y == 0 && std::env::var_os("WAYLAND_DISPLAY").is_some() {
+                return self.send(Command::WaylandMove(x, y));
+            }
+            self.send(Command::Move(d.x + pixel(d.width, x), d.y + pixel(d.height, y)));
         }
     }
 
@@ -261,6 +276,13 @@ pub fn monitors() -> Vec<Display> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scaled_pointer_uses_the_virtual_pointer_extent() {
+        assert_eq!(pixel(2408, 0.59), 1420);
+        assert_eq!(pixel(1506, 1.0), 1505);
+        assert_eq!(pixel(0, 0.5), 0);
+    }
 
     fn display() -> Display {
         Display { id: 1, name: String::new(), x: -1920, y: 100, width: 1920, height: 1080, primary: false }
