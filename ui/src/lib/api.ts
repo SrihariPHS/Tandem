@@ -50,7 +50,7 @@ export async function pair(addr: string, code: string | undefined, signal: Abort
   return { id: about.id, name: about.name, os: about.os, addr, token: reply.token, lastUsed: Date.now() };
 }
 
-export const listDevices = async (via: Paired) => (await call<{ devices: Listed[] }>(via.addr, "/api/devices", { token: via.token })).devices;
+export const listDevices = async (via: Pick<Paired, "addr" | "token">) => (await call<{ devices: Listed[] }>(via.addr, "/api/devices", { token: via.token })).devices;
 
 export function sendFile(to: Paired, file: File, progress: (fraction: number) => void): Promise<string> {
   return new Promise((resolve, reject) => {

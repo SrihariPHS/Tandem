@@ -23,7 +23,9 @@ const states = {
   "7-devices": { ...base, devices },
   "8-off": { ...base, enabled: false, devices },
 };
-let current = base;
+const nearby = [{ id: "b", name: "Study PC", os: "windows", addr: "100.64.0.2", online: true, tandem: true }, { name: "nas", os: "linux", addr: "100.64.0.3", online: true, tandem: false },
+  { id: "c", name: "pixel-9", os: "android", addr: "100.64.0.4", online: true, tandem: true }, { name: "Garage laptop", os: "windows", addr: "100.64.0.5", online: false, tandem: false }];
+let around = nearby, current = base;
 const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png" };
 const server = createServer((q, r) => {
   const path = new URL(q.url, "http://x").pathname;
@@ -31,7 +33,7 @@ const server = createServer((q, r) => {
   if (path === "/api/admin/state") return q.url.endsWith("since=0") ? json(current) : undefined;
   if (path === "/api/hello") return json({ product: "tandem", id: "a", name: "Kitchen iMac", os: "macos", enabled: true });
   if (path === "/api/pair") return json({ status: "waiting", ticket: "x" });
-  if (path === "/api/devices") return json({ devices: [{ id: "b", name: "Study PC", os: "windows", addr: "100.64.0.2", online: true, tandem: true }, { name: "nas", os: "linux", addr: "100.64.0.3", online: true, tandem: false }] });
+  if (path === "/api/devices") return json({ devices: around });
   if (path.startsWith("/api")) return;
   const f = join(root, path === "/" ? "index.html" : path);
   if (!existsSync(f)) return r.writeHead(404).end();
@@ -52,6 +54,26 @@ for (const scheme of ["light", "dark"]) {
     await p.screenshot({ path: join(out, `computer-${name}-${scheme}.png`), fullPage: true });
     await p.close();
   }
+  // The app's other side: using devices from this computer.
+  const known = () => localStorage.setItem("tandem.computers", JSON.stringify([
+    { id: "c", name: "pixel-9", os: "android", addr: "100.64.0.4", token: "x", lastUsed: 1 }, { id: "d", name: "Garage laptop", os: "windows", addr: "100.64.0.5", token: "x", lastUsed: 1 }]));
+  for (const [name, setup, found, act] of [
+    ["none", null, []], ["found", null, nearby], ["list", known, nearby],
+    ["pair", known, nearby, (p) => p.getByRole("button", { name: /Study PC/ }).click()],
+  ]) {
+    current = { ...base, devices, sessions: [{ id: "s", grant: "1", name: "pixel-9", viewing: true }] };
+    around = found;
+    const p = await b.newPage({ viewport: { width: 560, height: 720 }, deviceScaleFactor: 2, colorScheme: scheme });
+    if (setup) await p.addInitScript(setup);
+    await p.goto(url + "#local=x");
+    await p.getByRole("button", { name: "Other devices" }).click();
+    await p.waitForTimeout(500);
+    await act?.(p);
+    await p.waitForTimeout(400);
+    await p.screenshot({ path: join(out, `other-${name}-${scheme}.png`) });
+    await p.close();
+  }
+  around = nearby;
   const phone = async (name, setup, act) => {
     const c = await b.newContext({ viewport: { width: 393, height: 852 }, deviceScaleFactor: 2, colorScheme: scheme });
     const p = await c.newPage();
@@ -66,9 +88,9 @@ for (const scheme of ["light", "dark"]) {
   await phone("1-connect");
   await phone("2-waiting", null, (p) => p.getByRole("button", { name: "Ask to connect" }).click());
   await phone("3-code", null, (p) => p.getByRole("button", { name: "I have a code" }).click());
-  const known = () => localStorage.setItem("tandem.computers", JSON.stringify([{ id: "a", name: "Kitchen iMac", os: "macos", addr: "127.0.0.1", token: "x", lastUsed: 1 }]));
-  await phone("4-home", known);
-  await phone("5-add", known, (p) => p.getByRole("button", { name: "Add a device" }).click());
+  const one = () => localStorage.setItem("tandem.computers", JSON.stringify([{ id: "a", name: "Kitchen iMac", os: "macos", addr: "127.0.0.1", token: "x", lastUsed: 1 }]));
+  await phone("4-home", one);
+  await phone("5-add", one, (p) => p.getByRole("button", { name: "Add a device" }).click());
 }
 await b.close();
 server.close();

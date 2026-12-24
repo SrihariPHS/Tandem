@@ -7,7 +7,7 @@
   import { paired } from "./lib/paired.svelte";
   import type { Listed, Paired } from "./lib/types";
 
-  let { onopen, onpair, onshare }: { onshare: () => void; onopen: (id: string) => void; onpair: (addr: string, code?: string) => void } = $props();
+  let { onopen, onpair, onshare, local }: { /** The settings key, when this is the desktop app and can ask its own computer. */ local?: string; onshare: () => void; onopen: (id: string) => void; onpair: (addr: string, code?: string) => void } = $props();
 
   let listed = $state<Listed[]>();
   let looking = $state(true);
@@ -20,11 +20,18 @@
   async function look() {
     looking = true;
     // Any computer you are paired with can describe the rest; first answer wins.
-    listed = await Promise.any(paired.list.map(listDevices)).catch(() => listed);
+    const from = local ? [{ addr: "127.0.0.1", token: local }] : paired.list;
+    listed = await Promise.any(from.map(listDevices)).catch(() => listed);
     for (const d of listed ?? []) if (d.id && paired.get(d.id)) paired.change(d.id, { addr: d.addr, name: d.name });
     looking = false;
   }
-  $effect(() => { look(); });
+  $effect(() => {
+    look();
+    if (!local) return;
+    // A device appears here within moments of Tandem opening on it.
+    const again = setInterval(() => document.hidden || look(), 6000);
+    return () => clearInterval(again);
+  });
 
   let unread = $state(false);
   async function scanCode() {
@@ -37,19 +44,51 @@
 
   const status = (p: Paired) => {
     if (!listed) return looking ? "" : "Can’t tell if it’s awake";
-    const found = listed.find((d) => d.id === p.id);
+    if (listed.some((d) => d.id === p.id)) return "Ready";
+    const found = listed.find((d) => d.addr === p.addr);
     // The computer that answered doesn't list itself.
-    if (!found) return listed.some((d) => d.addr === p.addr && !d.online) ? "Asleep or switched off" : "Ready";
-    return "Ready";
+    if (!found) return "Ready";
+    if (!found.online) return "Asleep or switched off";
+    return p.os === "android" ? "Not sharing. Open Tandem there and share its screen" : "Tandem isn’t open there";
   };
   const unpaired = $derived((listed ?? []).filter((d) => d.tandem && d.id && !paired.get(d.id)));
   const without = $derived((listed ?? []).filter((d) => d.online && !d.tandem));
   const system: Record<string, string> = { macos: "Mac", macOS: "Mac", windows: "Windows", linux: "Linux", android: "Android", iOS: "iPhone or iPad" };
 </script>
 
+{#snippet nearby()}
+  <section>
+    <h2>{paired.list.length ? "Also has Tandem" : "Ready to connect"}</h2>
+    <ul>
+      {#each unpaired as d (d.id)}
+        <li>
+          <button class="device" onclick={() => onpair(d.addr)}>
+            <span class="glyph"><Icon name="plus" size={26} /></span>
+            <span class="text"><b>{d.name}</b><span class="soft">{system[d.os] ?? d.os}. {local ? "Choose" : "Tap"} to connect</span></span>
+          </button>
+        </li>
+      {/each}
+    </ul>
+  </section>
+{/snippet}
+
 <svelte:document onvisibilitychange={() => !document.hidden && look()} />
 
-{#if guide || (!paired.list.length && !unpaired.length)}
+{#if local && (guide || (!paired.list.length && !unpaired.length))}
+<main class="page">
+  {#if guide}<button class="link back" onclick={() => (guide = false)}>Back to your devices</button>{/if}
+  <h1>{paired.list.length ? "Add another device" : "Use your other devices from here"}</h1>
+  <ol>
+    <li>Open Tandem on the other device. On an Android phone, also choose to share its screen.</li>
+    <li>It appears here by itself. Choose it.</li>
+    <li>Say yes on the other device, just this once.</li>
+  </ol>
+  {#if unpaired.length}{@render nearby()}{:else}<p class="soft seek" role="status"><span class="spin"></span>Looking for devices with Tandem open</p>{/if}
+  {#if without.length}<p class="soft">{without.map((d) => d.name).join(", ")} {without.length === 1 ? "is" : "are"} on Tailscale, but Tandem isn’t open there.</p>{/if}
+  <p class="soft">An iPhone or iPad can use this computer, but Apple doesn’t let any app control one.</p>
+  <button class="button quiet" onclick={() => (adding = true)}>Type its name instead</button>
+</main>
+{:else if guide || (!paired.list.length && !unpaired.length)}
 <main class="page first">
   {#if guide}<button class="link back" onclick={() => (guide = false)}>Back to your devices</button>{/if}
   <svg class="scene" viewBox="0 0 320 210" aria-hidden="true">
@@ -103,21 +142,7 @@
     </ul>
   {/if}
 
-  {#if unpaired.length}
-    <section>
-      <h2>Also has Tandem</h2>
-      <ul>
-        {#each unpaired as d (d.id)}
-          <li>
-            <button class="device" onclick={() => onpair(d.addr)}>
-              <span class="glyph"><Icon name="plus" size={26} /></span>
-              <span class="text"><b>{d.name}</b><span class="soft">{system[d.os] ?? d.os}. Tap to connect</span></span>
-            </button>
-          </li>
-        {/each}
-      </ul>
-    </section>
-  {/if}
+  {#if unpaired.length}{@render nearby()}{/if}
 
   {#if canShare}
     <button class="device" onclick={onshare}>
@@ -175,4 +200,6 @@
   .text .soft { font-size: 0.92rem; }
   footer { display: flex; justify-content: space-between; align-items: center; }
   form { display: grid; gap: 0.7rem; }
+  .seek { display: flex; align-items: center; gap: 0.7rem; }
+  .button.quiet { justify-self: start; }
 </style>

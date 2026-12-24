@@ -200,3 +200,46 @@ test("damaged settings are reported and left alone", async () => {
   assert.equal(readFileSync(file, "utf8"), "{broken");
   assert.ok(existsSync(file));
 });
+
+test("the app's own window finds another device, pairs and opens it", async () => {
+  const p = await phone(b);
+  const { digits } = await host.code({ view: true });
+  await p.goto(`${BASE}/#local=${host.token}`);
+  await p.getByRole("button", { name: "Other devices" }).click();
+  await p.getByRole("button", { name: "Type its name instead" }).click();
+  await p.getByRole("textbox").fill("localhost");
+  await p.getByRole("button", { name: "Find it" }).click();
+  await p.getByRole("button", { name: "I have a code" }).click();
+  await p.getByLabel("Six-digit code").fill(digits);
+  await p.getByRole("button", { name: "Connect" }).click();
+  // The app catches this address and opens a window; a browser simply goes there.
+  await p.waitForURL(/\/window/);
+  const id = await p.evaluate(() => JSON.parse(localStorage.getItem("tandem.computers"))[0].id);
+  // A device's window never holds the settings key.
+  await p.evaluate(() => sessionStorage.clear());
+  await p.goto(`${BASE}/#view=${id}`);
+  await p.waitForFunction(() => document.querySelector("video")?.videoWidth > 64);
+  assert.equal(await p.title(), (await host.state()).name);
+  assert.equal(await p.getByText("This computer").count(), 0);
+  await p.context().close();
+});
+
+test("a device asking to join is seen from the app's other side", async () => {
+  const p = await phone(b);
+  let asking = false, answered;
+  await p.route("**/api/admin/state*", async (r) => {
+    // The page waits here for news, so the news has to be what ends the wait.
+    while (!asking && !r.request().url().endsWith("since=0")) await sleep(50);
+    const now = await host.state();
+    await r.fulfill({ json: { ...now, version: now.version + 1, requests: asking && !answered ? [{ id: "r", name: "pixel-9" }] : [] } }).catch(() => {});
+  });
+  await p.route("**/api/admin/do", (r) => { answered = r.request().postDataJSON(); return r.fulfill({ json: { ok: true } }); });
+  await p.goto(`${BASE}/#local=${host.token}`);
+  await p.getByRole("button", { name: "Other devices" }).click();
+  asking = true;
+  await p.getByRole("heading", { name: "Let pixel-9 use this computer?" }).waitFor();
+  await p.getByRole("button", { name: "Don’t allow" }).click();
+  while (!answered) await sleep(20);
+  assert.deepEqual(answered, { do: "deny", request: "r" });
+  await p.context().close();
+});

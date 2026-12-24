@@ -4,7 +4,7 @@
   import { call } from "./lib/api";
   import type { Permissions } from "./lib/types";
 
-  let { token, onback }: { token: string; onback?: () => void } = $props();
+  let { token, onback, onasked, onwatched }: { token: string; onback?: () => void; onasked?: () => void; onwatched?: (on: boolean) => void } = $props();
 
   interface Device { id: string; name: string; permissions: Permissions; lastSeen: number }
   interface State {
@@ -46,6 +46,9 @@
     call(LOCAL, `/api/admin/devices/${d.id}/permissions`, { method: "PATCH", token, body: { ...d.permissions, ...part } }).catch(() => (lost = true));
 
   const viewing = $derived(now?.sessions.filter((s) => s.viewing) ?? []);
+  const asking = $derived(!!now?.requests.length);
+  $effect(() => { if (asking) untrack(() => onasked?.()); });
+  $effect(() => { const on = viewing.length > 0; untrack(() => onwatched?.(on)); });
   const ready = $derived(now && now.tailscale === "ok" && (skipped || (now.screenAllowed && now.inputAllowed)));
   /** The one thing to do next. Later steps wait their turn. */
   const step = $derived(!now ? 0 : now.tailscale !== "ok" ? 1 : !now.screenAllowed ? 2 : 3);
@@ -112,7 +115,7 @@
         <li class={{ done: now.screenAllowed, later: step < 2 }}>
           <h2>Let Tandem show the screen</h2>
           {#if step === 2}
-            <p class="soft">{android ? "Android asks every time you start sharing, and shows a notice until you stop. On newer phones, locking the phone stops it too." : now.os === "macos" ? "Your Mac will ask. Switch on Tandem 2 in the list that opens, then choose Quit & Reopen." : "Sign in to the desktop on this computer, then open Tandem there."}</p>
+            <p class="soft">{android ? "Android asks every time you start sharing, and shows a notice until you stop. On newer phones, locking the phone stops it too." : now.os === "macos" ? "Your Mac will ask. Choose Open System Settings, switch on Tandem 2, then choose Quit & Reopen." : "Sign in to the desktop on this computer, then open Tandem there."}</p>
             {#if android || now.os === "macos"}<button class="button" onclick={() => act({ do: "askScreen" })}>{android ? "Start sharing" : "Open the setting"}</button>{/if}
           {/if}
         </li>
@@ -122,7 +125,7 @@
             {#if now.os === "linux"}
               <p class="soft">This desktop doesn’t let Tandem use its mouse and keyboard, so your phone can look but not touch. To change that, sign out, choose a session called X11 or Xorg on the sign-in screen if there is one, and open Tandem again.</p>
             {:else}
-              <p class="soft">{android ? "In the list that opens, choose Tandem and switch it on. Without this, others can look but not touch." : `Switch on ${now.os === "macos" ? "Tandem 2" : "Tandem"} in the list that opens. Without this, your phone can look but not touch.`}</p>
+              <p class="soft">{android ? "In the list that opens, choose Tandem and switch it on. Without this, others can look but not touch." : `${now.os === "macos" ? "Your Mac will ask. Choose Open System Settings, then switch on Tandem 2." : "Switch on Tandem in the list that opens."} Without this, your phone can look but not touch.`}</p>
               <button class="button" onclick={() => { act({ do: "askInput" }); tried = true; }}>Open the setting</button>
             {/if}
             {#if android && tried}

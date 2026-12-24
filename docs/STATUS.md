@@ -23,17 +23,21 @@ Read this first when resuming. Update it whenever something is verified.
 - From Android 15's first quarterly update, locking the phone ends screen sharing (Google's documentation; the emulator here is older and carries on, with or without a PIN). So a phone cannot be reached unattended.
 - On Windows, WebRTC ignores the loopback adapter, so tests need a real network adapter.
 - The phone keyboard covers a fixed page. `lib/keyboard.svelte.ts` measures what is left.
+- A macOS web view never calls `requestVideoFrameCallback`, though the video plays. The viewer also accepts `loadeddata`.
+- macOS hides a key coming up while ⌘ is held. `RealKeys` releases shortcut letters itself.
+- macOS ties permissions to the exact build when an app has no certificate, so every new build must be allowed again. A stale entry blocks the new one: `tccutil reset ScreenCapture com.srihari.tandem.desktop`, and the same for `Accessibility`.
+- macOS asks for a permission in its own window. Opening Settings at the same moment covers it.
 - A frozen machine closes no connection. The viewer asks for a sign of life every 5 seconds.
 - Tests must not open the owner's own shell: it writes to their history, and two starting together wait on its lock.
 
 ## Host and viewer matrix
 
-"Real" means a real desktop. "Test screen" means the built-in synthetic display. CI means a disposable GitHub machine. No physical phone has been tested.
+"Real" means a real desktop. "Test screen" means the built-in synthetic display. CI means a disposable GitHub machine. No physical phone has been tested by us. An Oppo A96 was paired with the Mac app by its owner; nothing was recorded.
 
 | | See and control it | Use it to control others |
 |---|---|---|
-| macOS | Real viewing on a Mac mini M4. Control against the test screen only | Chrome verified. Safari not yet |
-| Windows | Real desktop in CI: picture, clicking, typing, accents, clipboard, terminal | Any modern browser, unverified |
+| macOS | The app itself on a Mac mini M4, over its Tailscale address: real screen, clicking, typing with accents, Enter, Disconnect now. Viewer was Chrome on the same Mac | App window: pairing by code and picture, from the test screen. Chrome verified. Safari not yet |
+| Windows | Real desktop in CI: picture, clicking, typing, accents, clipboard, terminal | App window built, not opened yet. Any modern browser, unverified |
 | Linux X11 | Real desktop in CI: the same | Chrome verified in CI |
 | Linux Wayland | Sway in a container, with no keyboard attached: picture, clicking, typing, accents, clipboard. The consent prompt was answered by configuration. GNOME and KDE Plasma do not offer the input route Tandem uses, so it reports them as view only; checked against Weston, not against either desktop | Same as above |
 | Android | Emulator, Android 15: consent, picture, tapping, swiping, scrolling, typing with accents, Back/Home/Recent, rotation, copying to it, losing touch permission, a stalled app, removal, Stop sharing. No terminal or files | Emulator: pairing, picture, terminal, keyboard |
@@ -43,7 +47,11 @@ Read this first when resuming. Update it whenever something is verified.
 
 Mac mini M4, viewer in Chrome on the same Mac, so radio time is excluded.
 
-- Idle: 0% CPU, 11 MB. While viewing: 13% of one core, 55 MB, hardware H.264, 5.7 ms to encode a frame. Afterwards: 0%, 39 MB.
+- The Mac app with nobody connected: 0.04 s of processor time in a minute (under 0.1% of a core), 30 MB. With every window closed: nothing measurable in 30 s, 27 MB.
+- One small spinner on the real screen, nobody touching: 21 pictures a second at 3.9% of a core. Before calm pacing it was 52 at 7.1%. Large movement: 51 at 6.3%.
+- Linux (container, software encoding): nobody connected 0.0% and 6 MB, a still screen 4.3%, a small spinner 18%, after leaving 0.0% and 22 MB.
+- Android app, sharing on, hidden, nobody watching (emulator): 0.6% of a core. It was 1.5% while its hidden page kept running.
+- Idle, bare host: 0% CPU, 11 MB. While viewing: 13% of one core, 55 MB, hardware H.264, 5.7 ms to encode a frame. Afterwards: 0%, 39 MB.
 - Tap to picture: 251 ms median, 297 ms worst. First pairing and picture: 1.9 s.
 - Screen to eye: 39 ms median, 64 ms at the 95th percentile, at 52 fps (limited by the test screen's own clock).
 - 25 minutes of continuous viewing: 52 fps, about 9% of one core and 30 MB throughout, one connection, no errors (`e2e/soak.mjs`).
@@ -69,5 +77,5 @@ Website: no axe violations at 1440 and 390 wide, no sideways scrolling from 320 
 - Two real machines over Tailscale, including a relayed connection.
 - Sessions of hours, sleep and wake, changing network on a real phone.
 - Safari on a Mac, and GNOME or KDE Plasma on Wayland. Controlling those two needs the RemoteDesktop portal, which is not written.
-- Real viewing through the desktop app. Its window opens, survives closing, stays a single copy and comes back on macOS, Windows 11 (the installer built for commit 4de0f46, x64 emulated on ARM) and Linux (X11 and Wayland). The Windows uninstaller removes the app and its sign-in entry but leaves its settings folders. On a Mac the window also comes forward when a device asks, and quits cleanly. There, viewing needs its owner to allow Screen Recording and Accessibility.
+- The desktop app: its two-way window on Windows, and viewing a real second computer from it. The window opens, survives closing, stays a single copy and comes back on macOS, Windows 11 (the installer built for commit 4de0f46, x64 emulated on ARM) and Linux (X11 and Wayland). The Windows uninstaller removes the app and its sign-in entry but leaves its settings folders. On a Mac the window also comes forward when a device asks, and quits cleanly.
 - Signed installers, which need an Apple certificate and a Windows one.

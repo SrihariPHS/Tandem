@@ -18,6 +18,37 @@ export const press = (code: string, modifiers: string[] = []): InputEvent[] => [
 ];
 
 /**
+ * Follows a real keyboard so no key is ever left held on the other device.
+ * macOS never reports a letter coming up while ⌘ is down, so a shortcut's
+ * letter is pressed and released at once.
+ */
+export class RealKeys {
+  #down = new Set<string>();
+
+  key(e: { code: string; metaKey: boolean }, down: boolean): InputEvent[] {
+    const modifier = /^(Meta|Control|Alt|Shift)/.test(e.code);
+    if (down && e.metaKey && !modifier) return press(e.code);
+    if (!down && !this.#down.delete(e.code)) return [];
+    if (down) this.#down.add(e.code);
+    const out: InputEvent[] = [{ k: "key", c: e.code, d: down }];
+    // Anything pressed just before ⌘ has the same problem.
+    return !down && e.code.startsWith("Meta") ? [...this.#letters(), ...out] : out;
+  }
+
+  release(): InputEvent[] {
+    const out = [...this.#down].map((c): InputEvent => ({ k: "key", c, d: false }));
+    this.#down.clear();
+    return out;
+  }
+
+  #letters(): InputEvent[] {
+    const stuck = [...this.#down].filter((c) => !/^(Meta|Control|Alt|Shift)/.test(c));
+    for (const c of stuck) this.#down.delete(c);
+    return stuck.map((c) => ({ k: "key", c, d: false }));
+  }
+}
+
+/**
  * Phone keyboards rewrite words as you type (autocorrect, swipe, dictation), so
  * the only reliable signal is how the text field changed.
  */

@@ -1,7 +1,29 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Gestures, clampView, layout } from "./gestures";
-import { eventsFor, terminalBytes, textChange } from "./keys";
+import { eventsFor, RealKeys, terminalBytes, textChange } from "./keys";
 import type { InputEvent } from "./types";
+
+describe("a real keyboard", () => {
+  const key = (code: string, metaKey = false) => ({ code, metaKey });
+  it("never leaves a shortcut's letter held, though macOS hides it coming up", () => {
+    const k = new RealKeys();
+    const sent = [...k.key(key("MetaLeft", true), true), ...k.key(key("KeyC", true), true), ...k.key(key("MetaLeft"), false)];
+    expect(sent.map((e) => e.k === "key" && `${e.c}${e.d ? "+" : "-"}`)).toEqual(["MetaLeft+", "KeyC+", "KeyC-", "MetaLeft-"]);
+    expect(k.release()).toEqual([]);
+  });
+  it("lets go of a letter that was down before the shortcut", () => {
+    const k = new RealKeys();
+    k.key(key("KeyA"), true); k.key(key("MetaLeft", true), true);
+    expect(k.key(key("MetaLeft"), false)).toEqual([{ k: "key", c: "KeyA", d: false }, { k: "key", c: "MetaLeft", d: false }]);
+  });
+  it("lets go of everything when another window takes over", () => {
+    const k = new RealKeys();
+    k.key(key("MetaLeft", true), true); k.key(key("ShiftLeft", true), true);
+    expect(k.release().map((e) => e.k === "key" && e.c)).toEqual(["MetaLeft", "ShiftLeft"]);
+    // Its late release is then nothing new.
+    expect(k.key(key("MetaLeft"), false)).toEqual([]);
+  });
+});
 
 describe("touching a phone", () => {
   const start = () => {

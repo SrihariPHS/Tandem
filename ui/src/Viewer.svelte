@@ -6,7 +6,7 @@
   import { connectionTo } from "./lib/connection.svelte";
   import { Gestures, layout, type Mode } from "./lib/gestures";
   import { keyboard } from "./lib/keyboard.svelte";
-  import { eventsFor, press, terminalBytes, textChange } from "./lib/keys";
+  import { eventsFor, press, RealKeys, terminalBytes, textChange } from "./lib/keys";
   import { bars, copyText, keepAwake, tap } from "./lib/native";
   import { paired } from "./lib/paired.svelte";
 
@@ -34,6 +34,11 @@
   let toast = $state("");
   let sending = $state<number>();
   let clipText = $state("");
+
+  $effect(() => {
+    document.title = name;
+    return () => { document.title = "Tandem"; };
+  });
 
   /* Picture */
 
@@ -69,7 +74,9 @@
     gestures.setView(gestures.view);
   }
 
+  /** Told twice: a Mac app's web view never reports a video frame as shown. */
   function firstFrame() {
+    if (!video.videoWidth) return;
     sized();
     showing = true;
     stale = false;
@@ -198,12 +205,18 @@
   }
   const toggle = (m: string) => (held = held.includes(m) ? held.filter((h) => h !== m) : [...held, m]);
 
+  const real = new RealKeys();
   /** A real keyboard goes straight through, shortcuts included. */
   function hardware(e: KeyboardEvent, d: boolean) {
     if (panel || terminal !== undefined || !may?.control || !e.code || e.isComposing || e.key === "Unidentified" || e.keyCode === 229) return;
     if (e.target === typer && !["Escape", "Tab", "Enter"].includes(e.code) && !e.code.startsWith("Arrow") && !e.metaKey && !e.ctrlKey && !e.altKey) return;
     e.preventDefault();
-    connection.input({ k: "key", c: e.code, d });
+    for (const out of real.key(e, d)) connection.input(out);
+  }
+  /** Switching to another window hides the key coming up, so let go now. */
+  function letGo() {
+    gestures.cancel();
+    for (const out of real.release()) connection.input(out);
   }
 
   const command = computer.os === "macos" ? { code: "MetaLeft", label: "⌘" } : { code: "MetaLeft", label: computer.os === "windows" ? "Win" : "Super" };
@@ -257,13 +270,13 @@
   );
 </script>
 
-<svelte:window onkeydown={(e) => hardware(e, true)} onkeyup={(e) => hardware(e, false)} onblur={() => gestures.cancel()} />
+<svelte:window onkeydown={(e) => hardware(e, true)} onkeyup={(e) => hardware(e, false)} onblur={letGo} />
 
 <div class={["viewer", { keyboardUp: keyboard.up }]}>
   <div class="stage" bind:this={stage} role="application" aria-label="Screen of {name}" oncontextmenu={(e) => e.preventDefault()}
     onpointerdown={pointerdown} onpointermove={pointermove} onpointerup={pointerup} onpointercancel={() => gestures.cancel()}>
     <!-- svelte-ignore a11y_media_has_caption -->
-    <video bind:this={video} muted playsinline autoplay disablepictureinpicture onresize={sized} class={{ waiting: !showing }}
+    <video bind:this={video} muted playsinline autoplay disablepictureinpicture onresize={sized} onloadeddata={firstFrame} class={{ waiting: !showing }}
       style:left="{place.left}px" style:top="{place.top}px" style:width="{place.width}px" style:height="{place.height}px"></video>
     <canvas bind:this={still} hidden={!stale} style:left="{place.left}px" style:top="{place.top}px" style:width="{place.width}px" style:height="{place.height}px"></canvas>
   </div>

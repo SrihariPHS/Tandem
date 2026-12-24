@@ -32,7 +32,7 @@ use std::{
         Arc,
         atomic::{AtomicU32, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::Notify;
 
@@ -86,8 +86,33 @@ pub struct Pump {
     source: NativeVideoSource,
     latest: Mutex<Option<VideoFrame<Buffer>>>,
     changed: Notify,
+    pace: Mutex<Pace>,
     drawn: AtomicU32,
     accepted: AtomicU32,
+}
+
+/// Spots smaller than this share of the screen are clocks, spinners and blinking carets.
+const SMALL: f64 = 0.02;
+const CALM_AFTER: Duration = Duration::from_secs(2);
+const CALM_GAP: Duration = Duration::from_millis(66);
+
+/// Encoding and sending is nearly all the cost of being watched, and one spinner
+/// is enough to cause it sixty times a second. When only a small spot is moving
+/// and nobody has touched anything lately, fifteen times a second is plenty.
+struct Pace {
+    touched: Instant,
+    sent: Option<Instant>,
+}
+
+impl Pace {
+    fn due(&mut self, changed: f64, now: Instant) -> bool {
+        let calm = changed < SMALL && now.duration_since(self.touched) > CALM_AFTER;
+        if calm && self.sent.is_some_and(|at| now.duration_since(at) < CALM_GAP) {
+            return false;
+        }
+        self.sent = Some(now);
+        true
+    }
 }
 
 const SETTLE_EVERY: Duration = Duration::from_millis(120);
@@ -96,14 +121,21 @@ const HEARTBEAT: Duration = Duration::from_secs(1);
 
 impl Pump {
     pub fn new(source: NativeVideoSource) -> Arc<Self> {
-        Arc::new(Self { source, latest: Mutex::new(None), changed: Notify::new(), drawn: AtomicU32::new(0), accepted: AtomicU32::new(0) })
+        Arc::new(Self { source, latest: Mutex::new(None), changed: Notify::new(), pace: Mutex::new(Pace { touched: Instant::now(), sent: None }), drawn: AtomicU32::new(0), accepted: AtomicU32::new(0) })
+    }
+
+    /// Someone is using the screen, so everything on it is worth showing at once.
+    pub fn touched(&self) {
+        self.pace.lock().touched = Instant::now();
     }
 
     /// Called on the capture thread, so a new frame reaches the encoder at once.
-    pub fn push(&self, buffer: Buffer) {
+    /// `changed` is the share of the screen that is new, or 1 if unknown.
+    pub fn push(&self, buffer: Buffer, changed: f64) {
         let frame = VideoFrame { rotation: VideoRotation::VideoRotation0, timestamp_us: 0, frame_metadata: None, buffer };
         self.drawn.fetch_add(1, Ordering::Relaxed);
-        if self.source.capture_frame(&frame) {
+        // One held back is never lost: `run` sends the latest once things settle.
+        if self.pace.lock().due(changed, Instant::now()) && self.source.capture_frame(&frame) {
             self.accepted.fetch_add(1, Ordering::Relaxed);
         }
         *self.latest.lock() = Some(frame);
@@ -143,6 +175,18 @@ pub fn start(display: u32, limits: Limits, pump: Arc<Pump>) -> Result<Capture> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_spinner_alone_is_sent_gently_until_something_happens() {
+        let start = Instant::now();
+        let sent = |p: &mut Pace, from: u64, changed: f64| (0..60).filter(|i| p.due(changed, start + Duration::from_millis(from + i * 1000 / 60))).count();
+        let mut p = Pace { touched: start, sent: None };
+        assert_eq!(sent(&mut p, 0, 0.001), 60, "straight after a touch");
+        assert!((12..=16).contains(&sent(&mut p, 10_000, 0.001)), "a spinner with nobody there");
+        assert_eq!(sent(&mut p, 20_000, 0.3), 60, "a film");
+        p.touched = start + Duration::from_secs(30);
+        assert_eq!(sent(&mut p, 30_000, 0.001), 60, "touched again");
+    }
 
     #[test]
     fn frames_fit_the_viewer_and_stay_even() {

@@ -71,7 +71,7 @@ pub fn frame(rgba: &[u8], stride: u32, width: u32, height: u32) -> Result<()> {
         let (y, u, v) = out.data_mut();
         // libyuv names formats by word, so bytes in the order RGBA are "ABGR".
         yuv_helper::abgr_to_i420(rgba, stride, y, sy, u, su, v, sv, w as i32, h as i32);
-        pump.push(Box::new(out));
+        pump.push(Box::new(out), 1.0);
     }
     Ok(())
 }

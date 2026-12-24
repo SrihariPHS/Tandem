@@ -216,6 +216,19 @@ class MainActivity : Activity() {
         web.saveState(out)
     }
 
+    /** Sharing runs in its own service, so out of sight the page can stop and save the battery. */
+    override fun onStop() {
+        super.onStop()
+        web.onPause()
+        web.pauseTimers()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        web.resumeTimers()
+        web.onResume()
+    }
+
     override fun onDestroy() {
         getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(network)
         web.destroy()

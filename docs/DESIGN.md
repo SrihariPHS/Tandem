@@ -11,7 +11,7 @@
  └───────────────────┘                          └──────────────────────────┘
 ```
 
-One Rust host runs on macOS, Windows and Linux. `apps/desktop` wraps it with a tray icon and setup window. The interface is one small web page, served by the host and bundled in the phone apps.
+One Rust host runs on macOS, Windows and Linux. `apps/desktop` wraps it with a tray icon and a window with two sides: this computer, and your other devices. Each device you open gets a window of its own, which never holds the settings key. The interface is one small web page, served by the host and bundled in the phone apps.
 
 ## Who gets in
 
@@ -38,6 +38,7 @@ Removing a device, switching connections off, or changing a permission applies t
 - The host sends only as much detail as the viewer's screen can show at its current zoom.
 - Frames are produced when the screen changes. A still screen is refined for one second, then repeated once a second so a lost frame can never leave a stale picture.
 - Pointer moves travel on a channel that drops late ones. Clicks and keys never drop.
+- When only a small spot is moving (a spinner, a clock) and nobody has touched anything for two seconds, about fifteen pictures a second are sent instead of sixty. A touch or a larger change is shown at full speed at once.
 - Hiding the page stops capture and encoding. With nobody watching, no media code is running.
 
 ## Getting back

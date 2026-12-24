@@ -217,7 +217,7 @@ impl Runner {
         // much at once clogs a weak mobile link before the first picture lands.
         let _ = pc.set_bitrate(BitrateSettings { min_bitrate_bps: Some(100_000), start_bitrate_bps: Some(2_000_000), max_bitrate_bps: Some(100_000_000) });
         let display = Arc::new(RwLock::new(chosen.clone()));
-        self.wire(&pc, display.clone());
+        self.wire(&pc, display.clone(), pump.clone());
         let track = factory.create_video_track("screen", source);
         pc.add_track(track.into(), &["tandem"])?;
         let sdp = answer(&pc, &sdp, self.loopback).await?;
@@ -247,7 +247,7 @@ impl Runner {
         }
     }
 
-    fn wire(&self, pc: &PeerConnection, display: Arc<RwLock<Display>>) {
+    fn wire(&self, pc: &PeerConnection, display: Arc<RwLock<Display>>, pump: Arc<Pump>) {
         let (out, loopback) = (self.out.clone(), self.loopback);
         pc.on_ice_candidate(Some(Box::new(move |c| {
             if reachable(&c.candidate(), loopback) {
@@ -261,7 +261,7 @@ impl Runner {
         // Channels must be held or they close.
         let channels: Mutex<Vec<DataChannel>> = Mutex::default();
         pc.on_data_channel(Some(Box::new(move |channel| {
-            let (hands, permissions, display, stop) = (hands.clone(), permissions.clone(), display.clone(), stop.clone());
+            let (hands, permissions, display, stop, pump) = (hands.clone(), permissions.clone(), display.clone(), stop.clone(), pump.clone());
             let mut newest = 0u64;
             channel.on_message(Some(Box::new(move |m| {
                 #[derive(Deserialize)]
@@ -283,6 +283,7 @@ impl Runner {
                     }
                     newest = e.n;
                 }
+                pump.touched();
                 let display = display.read().clone();
                 hands.lock().apply(e.event, &display);
             })));

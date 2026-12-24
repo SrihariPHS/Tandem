@@ -35,7 +35,7 @@ pub fn ask() {
     {
         let _ = Enigo::new(&Settings { open_prompt_to_get_permissions: true, ..settings() });
         if !allowed() {
-            crate::screen::open_privacy("Privacy_Accessibility");
+            crate::screen::open_privacy("Privacy_Accessibility", allowed);
         }
     }
 }

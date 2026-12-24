@@ -122,13 +122,25 @@ fn show(app: &AppHandle) -> tauri::Result<()> {
     let token = app.state::<Arc<Host>>().store.admin_token();
     let port = server::port();
     let url = format!("http://127.0.0.1:{port}/#local={token}").parse().expect("a valid local address");
-    let opener = app.clone();
+    let (opener, opening) = (app.clone(), app.clone());
     let window = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::External(url))
         .title("Tandem")
         .inner_size(560.0, 720.0)
         .min_inner_size(380.0, 480.0)
         // This window holds the settings key, so it never leaves our own page.
-        .on_navigation(move |to| to.host_str() == Some("127.0.0.1") && to.port() == Some(port))
+        .on_navigation(move |to| {
+            let ours = to.host_str() == Some("127.0.0.1") && to.port() == Some(port);
+            match to.path() {
+                // Requests from the page rather than places to go: see ui/src/lib/desktop.ts.
+                "/window" if ours => view(&opening, to),
+                "/browser" if ours => {
+                    use tauri_plugin_opener::OpenerExt;
+                    let _ = opening.opener().open_url(format!("http://127.0.0.1:{port}/#devices"), None::<&str>);
+                }
+                _ => return ours,
+            }
+            false
+        })
         .on_new_window(move |to, _| {
             use tauri_plugin_opener::OpenerExt;
             if to.scheme() == "https" {
@@ -138,6 +150,42 @@ fn show(app: &AppHandle) -> tauri::Result<()> {
         })
         .build()?;
     window.set_focus()
+}
+
+/// Another device's screen, in a window without the settings key.
+fn view(app: &AppHandle, asked: &tauri::Url) {
+    let wanted = |key: &str| asked.fragment().and_then(|f| f.split('&').find_map(|part| part.strip_prefix(key)?.strip_prefix('='))).unwrap_or_default().to_owned();
+    let (id, phone) = (wanted("view"), wanted("os") == "android");
+    if id.is_empty() || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return;
+    }
+    let handle = app.clone();
+    // Never from inside the page's own callback, which some systems hold a lock around.
+    tauri::async_runtime::spawn(async move {
+        let app = handle.clone();
+        let _ = handle.run_on_main_thread(move || {
+            let label = format!("view-{id}");
+            if let Some(w) = app.get_webview_window(&label) {
+                let _ = w.unminimize().and_then(|()| w.set_focus());
+                return;
+            }
+            let port = server::port();
+            let url = format!("http://127.0.0.1:{port}/#view={id}").parse().expect("a valid local address");
+            let (width, height) = if phone { (440.0, 860.0) } else { (1120.0, 760.0) };
+            let made = WebviewWindowBuilder::new(&app, label, WebviewUrl::External(url))
+                .title("Tandem")
+                .inner_size(width, height)
+                .min_inner_size(360.0, 420.0)
+                .on_navigation(move |to| to.host_str() == Some("127.0.0.1") && to.port() == Some(port))
+                .on_document_title_changed(|window, title| {
+                    let _ = window.set_title(&title);
+                })
+                .build();
+            if let Err(e) = made.and_then(|w| w.set_focus()) {
+                tracing::error!("could not open the device's window: {e}");
+            }
+        });
+    });
 }
 
 fn icon(live: bool) -> Image<'static> {

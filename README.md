@@ -16,7 +16,7 @@ See and use your own computers and Android phones from any of your devices, over
 
 The phone needs no app: the code opens Tandem in the browser. Add it to the home screen to keep it handy.
 
-To use an Android phone from elsewhere, open the app on it and choose **This phone**.
+It works the other way too. In Tandem on a Mac or Windows PC, choose **Other devices** to see and use your other computers and Android phones, each in its own window. An Android phone needs the app: open it and choose **This phone**. On Linux, **Other devices** opens in the browser.
 
 On a server without a desktop, `tandem run` shares the terminal, and `tandem pair --commands` shows a code to scan.
 
@@ -24,8 +24,8 @@ On a server without a desktop, `tandem run` shares the terminal, and `tandem pai
 
 | | Be seen and controlled | View and control others |
 |---|---|---|
-| macOS 13+ | Yes | Browser |
-| Windows 10+ | Yes | Browser |
+| macOS 13+ | Yes | App or browser |
+| Windows 10+ | Yes | App or browser |
 | Linux with X11 | Yes | Browser |
 | Linux with Wayland | The desktop asks each time you connect. Mouse and keyboard work on sway-style desktops. GNOME and KDE Plasma can only be viewed | Browser |
 | Android 10+ | With the app. Android asks each time you start sharing, and newer versions stop when the phone locks. No terminal or files | Browser or app |

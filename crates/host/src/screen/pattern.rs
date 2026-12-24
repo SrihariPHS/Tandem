@@ -67,7 +67,7 @@ impl Capture {
                     break;
                 }
                 let (began, limits) = (Instant::now(), *l.lock());
-                pump.push(Box::new(draw(n, display, limits)));
+                pump.push(Box::new(draw(n, display, limits)), 1.0);
                 std::thread::sleep(Duration::from_secs_f64(1.0 / limits.fps as f64).saturating_sub(began.elapsed()));
             }
         });

@@ -7,15 +7,16 @@ use block2::RcBlock;
 use dispatch2::DispatchQueue;
 use libwebrtc::video_frame::native::NativeBuffer;
 use objc2::{AnyThread, DefinedClass, define_class, msg_send, rc::Retained, runtime::ProtocolObject};
-use objc2_core_foundation::CFRetained;
+use objc2_core_foundation::{CFArray, CFDictionary, CFRetained, CFString, CFType, CGRect};
+use objc2_core_video::{CVPixelBufferGetHeight, CVPixelBufferGetWidth};
 use objc2_core_graphics::{
     CGDisplayBounds, CGDisplayPixelsWide, CGGetActiveDisplayList, CGMainDisplayID, CGPreflightScreenCaptureAccess,
-    CGRequestScreenCaptureAccess, CGDisplayCopyDisplayMode, CGDisplayMode,
+    CGRequestScreenCaptureAccess, CGDisplayCopyDisplayMode, CGDisplayMode, CGWindowListCopyWindowInfo, CGWindowListOption, kCGWindowOwnerName, CGRectMakeWithDictionaryRepresentation,
 };
 use objc2_core_media::{CMSampleBuffer, CMTime, CMTimeFlags};
 use objc2_foundation::{NSArray, NSError, NSObject, NSObjectProtocol};
 use objc2_screen_capture_kit::{
-    SCContentFilter, SCShareableContent, SCStream, SCStreamConfiguration, SCStreamDelegate, SCStreamOutput, SCStreamOutputType,
+    SCContentFilter, SCShareableContent, SCStream, SCStreamConfiguration, SCStreamDelegate, SCStreamOutput, SCStreamOutputType, SCStreamFrameInfoDirtyRects,
 };
 use std::{
     sync::{Arc, mpsc},
@@ -31,12 +32,28 @@ pub fn allowed() -> bool {
 /// macOS shows its own prompt once ever, so open the setting as well.
 pub fn ask() {
     if !CGRequestScreenCaptureAccess() {
-        open_privacy("Privacy_ScreenCapture");
+        open_privacy("Privacy_ScreenCapture", allowed);
     }
 }
 
-pub fn open_privacy(pane: &str) {
-    let _ = std::process::Command::new("/usr/bin/open").arg(format!("x-apple.systempreferences:com.apple.preference.security?{pane}")).spawn();
+/// macOS asks in a window of its own, once. Settings would open on top of that and hide it,
+/// so they open only when macOS stays silent, which is what it does after a no.
+pub fn open_privacy(pane: &'static str, allowed: fn() -> bool) {
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        if !allowed() && !system_is_asking() {
+            let _ = std::process::Command::new("/usr/bin/open").arg(format!("x-apple.systempreferences:com.apple.preference.security?{pane}")).spawn();
+        }
+    });
+}
+
+fn system_is_asking() -> bool {
+    let Some(windows) = CGWindowListCopyWindowInfo(CGWindowListOption::OptionOnScreenOnly, 0) else { return false };
+    // SAFETY: documented to be an array of dictionaries with string keys.
+    let windows = unsafe { CFRetained::cast_unchecked::<CFArray<CFDictionary<CFString, CFType>>>(windows) };
+    windows.iter().any(|w| {
+        w.get(unsafe { kCGWindowOwnerName }).and_then(|n| n.downcast::<CFString>().ok()).is_some_and(|n| n.to_string() == "universalAccessAuthWarn")
+    })
 }
 
 pub fn displays() -> Vec<Display> {
@@ -94,7 +111,7 @@ define_class!(
             // from_cv_pixel_buffer takes over the reference we hold here.
             let raw = CFRetained::into_raw(image).as_ptr().cast();
             let buffer = unsafe { NativeBuffer::from_cv_pixel_buffer(raw) };
-            self.ivars().pump.push(Box::new(buffer));
+            self.ivars().pump.push(Box::new(buffer), changed(sample).unwrap_or(1.0));
         }
     }
 
@@ -129,6 +146,27 @@ fn wait<T>(rx: mpsc::Receiver<Result<T, String>>) -> Result<T> {
 
 fn describe(error: *mut NSError) -> String {
     unsafe { error.as_ref() }.map(|e| e.localizedDescription().to_string()).unwrap_or_else(|| "unknown error".into())
+}
+
+/// The share of the picture macOS says is new. Overlaps count twice, which errs towards smoothness.
+fn changed(sample: &CMSampleBuffer) -> Option<f64> {
+    // SAFETY: documented to be an array of dictionaries, with rectangles as dictionaries under this key.
+    unsafe {
+        let notes = CFRetained::cast_unchecked::<CFArray<CFDictionary<CFString, CFType>>>(sample.sample_attachments_array(false)?);
+        // NSString and CFString are one and the same object.
+        let key = &*std::ptr::from_ref(SCStreamFrameInfoDirtyRects).cast::<CFString>();
+        let rects = CFRetained::cast_unchecked::<CFArray<CFDictionary>>(notes.get(0)?.get(key)?.downcast::<CFArray>().ok()?);
+        let mut area = 0.0;
+        for r in rects.iter() {
+            let mut rect = CGRect::default();
+            if !CGRectMakeWithDictionaryRepresentation(Some(&r), &mut rect) {
+                return None;
+            }
+            area += rect.size.width * rect.size.height;
+        }
+        let image = sample.image_buffer()?;
+        Some(area / (CVPixelBufferGetWidth(&image) * CVPixelBufferGetHeight(&image)).max(1) as f64)
+    }
 }
 
 fn configuration(display: u32, limits: Limits) -> Retained<SCStreamConfiguration> {

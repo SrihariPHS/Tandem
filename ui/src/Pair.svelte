@@ -57,7 +57,7 @@
         <p class="soft">{problem}</p>
         <button class="button wide" onclick={find}>Try again</button>
       {:else}
-        <span class="spin" role="status" aria-label="Looking for the device"></span>
+        <p class="soft seek" role="status"><span class="spin"></span>Looking for the device</p>
       {/if}
     {:else if step === "asking"}
       <h1>Now go to {about.name}</h1>
@@ -86,6 +86,7 @@
 <style>
   main { min-height: var(--visible, 100dvh); display: grid; grid-template-rows: auto 1fr; justify-items: start; }
   .middle { grid-row: 2; align-self: center; width: 100%; display: grid; gap: 1.1rem; justify-items: start; padding-bottom: 8dvh; }
+  .seek { display: flex; align-items: center; gap: 0.7rem; }
   form { width: 100%; display: grid; gap: 0.8rem; }
   .code { font-size: 2rem; letter-spacing: 0.3em; text-align: center; font-variant-numeric: tabular-nums; }
 </style>
