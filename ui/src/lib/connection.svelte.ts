@@ -180,8 +180,6 @@ export class Connection {
   }
 
   async #startView() {
-    // A host update or delayed negotiation can arrive after the viewer went away.
-    if (document.hidden || !this.#watching) return;
     this.#dropView();
     // The host says when this changes, and that starts the picture.
     if (!this.info?.permissions.view || !this.info.screenAllowed) return;
@@ -231,7 +229,7 @@ export class Connection {
 
   /** The page is visible or the network is back: check at once, don't wait for a timer. */
   wake(restartView = false) {
-    if (document.hidden || this.status === "ended") return;
+    if (this.status === "ended") return;
     if (this.status !== "ready" || this.#ws?.readyState !== WebSocket.OPEN) {
       this.#tries = 0;
       return this.#connect();
@@ -252,7 +250,6 @@ export class Connection {
   }
 
   sleep() {
-    clearTimeout(this.#retry);
     this.#say({ t: "hide" });
     this.#dropView();
   }

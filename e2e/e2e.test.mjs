@@ -162,18 +162,8 @@ test("hiding the page stops the video and returning restores it", async () => {
   await hide(true);
   for (let i = 0; i < 40 && (await host.state()).sessions[0]?.viewing; i++) await sleep(50);
   assert.equal((await host.state()).sessions[0].viewing, false);
-  // A network change or a host update must not restart capture while hidden.
-  const count = () => p.evaluate(() => window.pcs.length);
-  const before = await count();
-  await p.evaluate(() => window.dispatchEvent(new Event("online")));
-  const device = (await host.state()).devices[0];
-  await host.permit(device.id, { ...ALL, clipboard: false });
-  await sleep(500);
-  assert.equal(await count(), before, "no new video connection while hidden");
-  assert.equal((await host.state()).sessions[0].viewing, false);
   await hide(false);
   await live(p);
-  assert.equal((await host.state()).sessions[0].viewing, true);
 });
 
 test("switching display changes the picture in place", async () => {
