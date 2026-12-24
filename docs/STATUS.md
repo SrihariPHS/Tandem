@@ -50,13 +50,13 @@ Mac mini M4, viewer in Chrome on the same Mac, so radio time is excluded.
 
 Linux CI machine, software encoding, with the network made worse on purpose:
 
-| | Frames per second | Screen to eye |
-|---|---|---|
-| Good Wi-Fi | 45 to 60 | 62 to 94 ms |
-| Phone signal | 46 to 60 | 93 to 117 ms |
-| Poor signal: 1.5 Mbps, 3% loss, 180 ms round trip | about 25 | 160 to 169 ms |
+| | Tap to picture | Frames per second | Screen to eye, median and 95th percentile |
+|---|---|---|---|
+| Good Wi-Fi | 0.4 s | 55 | 83 and 97 ms |
+| Phone signal | 1.2 s | 55 | 96 and 108 ms |
+| Poor signal: 1.5 Mbps, 3% loss, 180 ms round trip | 5.4 s | 28 | 163 and 467 ms |
 
-After 20 seconds with no signal the picture returns in 3.4 to 4.0 s. Opening on a poor signal takes about 7 s, which is too long and unexplained so far.
+On the poor signal the opening goes to replacing lost packets while connecting (1.8 s), setting up encryption (1.2 s) and sending the first whole picture (1.5 s). After 20 seconds with no signal the picture returns in 2.5 s. Runs vary by about a second.
 
 Emulator timings are not reported: its encoder and decoder are software on a shared Mac.
 
