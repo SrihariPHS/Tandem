@@ -117,7 +117,7 @@ jobs:
   android:
     needs: ui
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
@@ -126,6 +126,10 @@ jobs:
         with: { distribution: temurin, java-version: 21 }
       - uses: gradle/actions/setup-gradle@v5
         with: { gradle-version: 9.9.4 }
+      - run: rustup target add aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with: { key: android }
+      - run: apps/android/build-native.sh
       - run: gradle --no-daemon lintRelease assembleDebug assembleRelease
         working-directory: apps/android
       - run: ls -l apps/android/app/build/outputs/apk/*/*.apk

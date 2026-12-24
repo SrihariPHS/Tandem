@@ -82,7 +82,13 @@ fn shell() -> CommandBuilder {
     let mut cmd = CommandBuilder::new("powershell.exe");
     #[cfg(not(windows))]
     let mut cmd = {
+        #[cfg(not(test))]
         let mut c = CommandBuilder::new_default_prog();
+        // Tests must not touch the shell history of whoever runs them.
+        #[cfg(test)]
+        let mut c = CommandBuilder::new("/bin/sh");
+        #[cfg(test)]
+        c.env("HISTFILE", "/dev/null");
         c.env("TERM", "xterm-256color");
         c.env("COLORTERM", "truecolor");
         if std::env::var_os("LANG").is_none() {
@@ -170,7 +176,7 @@ mod tests {
         let all = Arc::new(Terminals::default());
         let t = all.open("phone", 80, 24).unwrap();
         t.write(b"echo mark-$((40+2))\n").unwrap();
-        assert!(wait_for(&t, "mark-42"));
+        assert!(wait_for(&t, "mark-42"), "{:?}", String::from_utf8_lossy(&t.attach().0));
         let again = all.get("phone", t.id).unwrap();
         assert!(String::from_utf8_lossy(&again.attach().0).contains("mark-42"));
         assert!(all.get("someone-else", t.id).is_none());

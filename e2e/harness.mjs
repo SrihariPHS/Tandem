@@ -12,10 +12,13 @@ export const BASE = `http://127.0.0.1:${PORT}`;
 export const ALL = { view: true, control: true, commands: true, clipboard: true, files: true };
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** Shells opened by a test keep their history to themselves. */
+const quiet = (dir) => process.platform === "win32" ? {} : { SHELL: "/bin/sh", HISTFILE: join(dir, "history"), ZDOTDIR: dir };
+
 export class Host {
   dir = mkdtempSync(join(tmpdir(), "tandem-test-"));
   async start(env = {}) {
-    this.child = spawn(BIN, ["run"], { env: { ...process.env, TANDEM_PORT: PORT, TANDEM_DATA_DIR: this.dir, TANDEM_FILES_DIR: join(this.dir, "files"), ...env }, stdio: ["ignore", "ignore", "pipe"] });
+    this.child = spawn(BIN, ["run"], { env: { ...process.env, TANDEM_PORT: PORT, TANDEM_DATA_DIR: this.dir, TANDEM_FILES_DIR: join(this.dir, "files"), ...quiet(this.dir), ...env }, stdio: ["ignore", "ignore", "pipe"] });
     this.log = "";
     this.child.stderr.on("data", (d) => (this.log += d));
     for (let i = 0; i < 100; i++) {
