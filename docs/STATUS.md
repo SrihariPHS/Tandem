@@ -46,6 +46,7 @@ Mac mini M4, viewer in Chrome on the same Mac, so radio time is excluded.
 - Idle: 0% CPU, 11 MB. While viewing: 13% of one core, 55 MB, hardware H.264, 5.7 ms to encode a frame. Afterwards: 0%, 39 MB.
 - Tap to picture: 251 ms median, 297 ms worst. First pairing and picture: 1.9 s.
 - Screen to eye: 39 ms median, 64 ms at the 95th percentile, at 52 fps (limited by the test screen's own clock).
+- 25 minutes of continuous viewing: 52 fps, about 9% of one core and 30 MB throughout, one connection, no errors (`e2e/soak.mjs`).
 - A restarted host is seen again in about 0.5 s. A frozen one is noticed within 10 s.
 
 Linux CI machine, software encoding, with the network made worse on purpose:
@@ -66,6 +67,6 @@ Website: no axe violations at 1440 and 390 wide, no sideways scrolling from 320 
 
 - Physical phones: hardware encoding on Android, heat, battery, radio delay, the camera scan.
 - Two real machines over Tailscale, including a relayed connection.
-- Long sessions, sleep and wake, changing network on a real phone.
+- Sessions of hours, sleep and wake, changing network on a real phone.
 - The desktop window on Windows and Linux, Safari on a Mac, and Wayland. On a Mac the window opens, survives closing, stays a single copy, comes forward when a device asks, and quits cleanly. Real viewing through the app needs its owner to allow Screen Recording and Accessibility.
 - Signed installers, which need an Apple certificate and a Windows one.
