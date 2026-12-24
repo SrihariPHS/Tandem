@@ -224,6 +224,43 @@ test("the app's own window finds another device, pairs and opens it", async () =
   await p.context().close();
 });
 
+test("a computer with a mouse gets a desktop viewer, not the phone's", async () => {
+  const c = await b.newContext({ viewport: { width: 1200, height: 760 } }), p = await c.newPage();
+  const sent = [];
+  await p.addInitScript(() => { window.sent = []; RTCDataChannel.prototype.send = function (d) { window.sent.push(JSON.parse(d)); }; });
+  await p.goto(`${BASE}/#${(await host.code(ALL)).url.split("#")[1]}`);
+  await p.waitForFunction(() => document.querySelector("video:not(.waiting)")?.videoWidth > 64);
+  for (const name of ["Type", "More"]) assert.equal(await p.getByRole("button", { name, exact: true }).count(), 0, name);
+  const box = await p.locator("video").boundingBox();
+  await p.mouse.click(box.x + box.width / 4, box.y + box.height / 2);
+  await p.mouse.wheel(0, 120);
+  await p.getByRole("button", { name: "Options" }).click();
+  assert.equal(await p.getByText("Use as a trackpad").count(), 0);
+  await p.getByRole("button", { name: "Done" }).click();
+  await p.locator("dialog").waitFor({ state: "detached" });
+  // After using the bar, keys belong to the other screen, not to the button last pressed.
+  await p.keyboard.press("Space");
+  assert.equal(await p.getByRole("dialog").count(), 0);
+  sent.push(...await p.evaluate(() => window.sent));
+  const down = sent.find((e) => e.k === "down");
+  assert.ok(Math.abs(down.x - 0.25) < 0.01 && Math.abs(down.y - 0.5) < 0.01, JSON.stringify(down));
+  assert.ok(sent.some((e) => e.k === "scroll" && e.dy === 120));
+  assert.deepEqual(sent.filter((e) => e.k === "key").map((e) => [e.c, e.d]), [["Space", true], ["Space", false]]);
+  await p.getByRole("button", { name: "Full screen" }).click();
+  await p.getByRole("button", { name: "Show controls" }).hover();
+  await p.getByRole("button", { name: "Leave full screen" }).click();
+  if (process.env.SHOTS) for (const [n, w] of [["wide", 1200], ["narrow", 700]]) {
+    await p.setViewportSize({ width: w, height: 760 }); await p.screenshot({ path: `${process.env.SHOTS}/desk-${n}.png` });
+    await p.getByRole("button", { name: "Options" }).click(); await p.screenshot({ path: `${process.env.SHOTS}/desk-${n}-options.png` }); await p.getByRole("button", { name: "Done" }).click();
+  }
+  await p.getByRole("button", { name: "Commands" }).click();
+  await p.locator(".terminal .xterm").waitFor();
+  if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/desk-commands.png` });
+  await p.getByRole("button", { name: "Disconnect" }).click();
+  await p.getByRole("heading", { name: "Your devices" }).waitFor();
+  await c.close();
+});
+
 test("a device asking to join is seen from the app's other side", async () => {
   const p = await phone(b);
   let asking = false, answered;

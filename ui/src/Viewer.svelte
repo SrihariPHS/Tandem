@@ -9,6 +9,7 @@
   import { eventsFor, press, RealKeys, terminalBytes, textChange } from "./lib/keys";
   import { bars, copyText, keepAwake, tap } from "./lib/native";
   import { paired } from "./lib/paired.svelte";
+  import { pointer } from "./lib/pointer.svelte";
 
   let { id, onswitch, onhome }: { id: string; onswitch: (id: string) => void; onhome: () => void } = $props();
 
@@ -39,6 +40,21 @@
     document.title = name;
     return () => { document.title = "Tandem"; };
   });
+
+  /* Window: with a mouse and keyboard there is nothing to touch, so one slim bar does it all. */
+
+  const desk = $derived(pointer.mouse);
+  let full = $state(false);
+  /** In full screen the bar waits behind a small tab, never over the other screen's own menus. */
+  let shown = $state(false);
+  let leaving: ReturnType<typeof setTimeout> | undefined;
+  const reveal = () => { clearTimeout(leaving); shown = true; };
+  const conceal = () => { clearTimeout(leaving); leaving = setTimeout(() => (shown = false), 700); };
+  function fullscreen() {
+    (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {});
+  }
+  /** Keys belong to the other screen again as soon as a button has done its job. */
+  const act = (f: () => void) => (e: MouseEvent) => { (e.currentTarget as HTMLElement).blur(); f(); };
 
   /* Picture */
 
@@ -270,9 +286,26 @@
   );
 </script>
 
+<svelte:document onfullscreenchange={() => { full = !!document.fullscreenElement; shown = false; }} />
 <svelte:window onkeydown={(e) => hardware(e, true)} onkeyup={(e) => hardware(e, false)} onblur={letGo} />
 
-<div class={["viewer", { keyboardUp: keyboard.up }]}>
+<div class={["viewer", { keyboardUp: keyboard.up, desk, full }]}>
+  {#if desk}
+    {#if full}<button class="tab" aria-label="Show controls" onpointerenter={reveal} onclick={reveal}></button>{/if}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class={["bar", { shown: !full || shown || panel }]} role="toolbar" aria-label="Controls" tabindex="-1" onpointerenter={reveal} onpointerleave={conceal}>
+      <button onclick={act(() => (panel = "devices"))} aria-label="Devices" title="Switch device or display"><Icon name={phone ? "phone" : "computer"} size={18} /><b>{name}</b><Icon name="down" size={14} /></button>
+      <span class="gap"></span>
+      {#if phone}{#each buttons as [code, icon, label] (code)}<button disabled={!live || !touch} title={label} onclick={act(() => { for (const e of press(code, [])) connection.input(e); })}><Icon name={icon} size={18} /><span>{label}</span></button>{/each}{/if}
+      {#if may?.commands}<button class={{ on: terminal !== undefined }} disabled={!live} title="Commands" onclick={act(() => (terminal === undefined ? openCommands() : (terminal = undefined)))}><Icon name="commands" size={18} /><span>Commands</span></button>{/if}
+      {#if may?.clipboard}<button disabled={!live} title="Copy and paste" onclick={act(() => (panel = "clipboard"))}><Icon name="clipboard" size={18} /><span>Copy and paste</span></button>{/if}
+      {#if may?.files}<label title="Send files"><Icon name="send" size={18} /><span>Send files</span><input type="file" multiple onchange={(e) => { files(e.currentTarget.files); e.currentTarget.value = ""; e.currentTarget.blur(); }} /></label>{/if}
+      {#if zoom > 1.01}<button title="Show the whole screen" onclick={act(() => gestures.setView({ zoom: 1, x: 0, y: 0 }))}>Fit</button>{/if}
+      <button title="Options" onclick={act(() => (panel = "more"))}><Icon name="more" size={18} /><span>Options</span></button>
+      {#if document.fullscreenEnabled}<button title={full ? "Leave full screen" : "Full screen"} onclick={act(fullscreen)}><Icon name={full ? "window" : "full"} size={18} /><span>{full ? "Leave full screen" : "Full screen"}</span></button>{/if}
+      <button class="end" title="Disconnect" onclick={() => { if (full) fullscreen(); connection.close(); onhome(); }}><Icon name="close" size={18} /><span>Disconnect</span></button>
+    </div>
+  {/if}
   <div class="stage" bind:this={stage} role="application" aria-label="Screen of {name}" oncontextmenu={(e) => e.preventDefault()}
     onpointerdown={pointerdown} onpointermove={pointermove} onpointerup={pointerup} onpointercancel={() => gestures.cancel()}>
     <!-- svelte-ignore a11y_media_has_caption -->
@@ -323,7 +356,7 @@
     </section>
   {/if}
 
-  {#if typing || terminal !== undefined}
+  {#if !desk && (typing || terminal !== undefined)}
     <!-- Buttons must not take focus, or the phone's keyboard would close. -->
     <div class="keys" role="toolbar" aria-label="Extra keys" tabindex="-1" onpointerdown={(e) => e.preventDefault()}>
       <div class="run">
@@ -335,20 +368,20 @@
     </div>
   {/if}
 
-  <nav aria-label="Controls">
+  {#if !desk}<nav aria-label="Controls">
     <button onclick={() => (panel = "devices")}><Icon name="screens" /><span>Devices</span></button>
     <button class={{ on: typing }} disabled={!live || (terminal === undefined && !touch)} onclick={type}><Icon name="keyboard" /><span>Type</span></button>
     {#if phone}{#each buttons as [code, icon, label] (code)}<button disabled={!live || !touch} onclick={() => { for (const e of press(code, [])) connection.input(e); }}><Icon name={icon} /><span>{label}</span></button>{/each}{/if}
     {#if may?.commands}<button class={{ on: terminal !== undefined }} disabled={!live} onclick={() => (terminal === undefined ? openCommands() : (terminal = undefined))}><Icon name="commands" /><span>Commands</span></button>{/if}
     {#if zoom > 1.01}<button onclick={() => gestures.setView({ zoom: 1, x: 0, y: 0 })}><b>{zoom.toFixed(1)}×</b><span>Fit</span></button>{/if}
     <button onclick={() => (panel = "more")}><Icon name="more" /><span>More</span></button>
-  </nav>
+  </nav>{/if}
 
   <textarea class="typer" bind:this={typer} oninput={typed} onblur={() => (typing = false)} autocapitalize="off" autocomplete="off" spellcheck="false" tabindex="-1" aria-label="Type on {name}"></textarea>
 </div>
 
 {#if panel === "devices"}
-  <Sheet title="Devices" onclose={() => (panel = "")}>
+  <Sheet title="Devices" menu={desk ? "left" : undefined} onclose={() => (panel = "")}>
     <div class="rows">
       {#each paired.list as p (p.id)}
         <button class="row" aria-current={p.id === id} onclick={() => (p.id === id ? (panel = "") : onswitch(p.id))}><Icon name="computer" /><span>{p.name}</span>{#if p.id === id}<Icon name="check" size={20} />{/if}</button>
@@ -365,8 +398,8 @@
     <button class="button quiet wide" onclick={onhome}>All devices</button>
   </Sheet>
 {:else if panel === "more"}
-  <Sheet title={name} onclose={() => (panel = "")}>
-    {#if !phone}<fieldset>
+  <Sheet title={desk ? "Options" : name} menu={desk ? "right" : undefined} onclose={() => (panel = "")}>
+    {#if !phone && (!desk || navigator.maxTouchPoints > 0)}<fieldset>
       <legend>Touch</legend>
       <label><input type="radio" bind:group={mode} value="touch" /><span><b>Tap the screen</b><small>Tap to click, drag to move around, hold to pick something up.</small></span></label>
       <label><input type="radio" bind:group={mode} value="trackpad" /><span><b>Use as a trackpad</b><small>Slide to move the pointer. Best for small targets.</small></span></label>
@@ -378,14 +411,14 @@
       <label><input type="radio" bind:group={picture} onchange={() => connection.forgetStrain()} value="saver" /><span><b>Save data and battery</b><small>Smaller and less smooth.</small></span></label>
     </fieldset>
     <div class="rows">
-      {#if may?.clipboard}<button class="row" onclick={() => (panel = "clipboard")}><span>{phone ? `Copy text to ${name}` : "Copy and paste between devices"}</span><Icon name="next" size={20} /></button>{/if}
-      {#if may?.files}<label class="row"><span>Send files to {name}</span><input type="file" multiple onchange={(e) => { files(e.currentTarget.files); panel = ""; }} /></label>{/if}
+      {#if !desk && may?.clipboard}<button class="row" onclick={() => (panel = "clipboard")}><span>{phone ? `Copy text to ${name}` : "Copy and paste between devices"}</span><Icon name="next" size={20} /></button>{/if}
+      {#if !desk && may?.files}<label class="row"><span>Send files to {name}</span><input type="file" multiple onchange={(e) => { files(e.currentTarget.files); panel = ""; }} /></label>{/if}
     </div>
     {#if !may?.clipboard || (!phone && (!may?.commands || !may?.files))}<p class="soft">{phone ? `To copy text to ${name}, open Tandem there and allow it for this device.` : `To allow more from this device, such as commands or files, open Tandem on ${name}.`}</p>{/if}
-    <button class="button stop wide" onclick={() => { connection.close(); onhome(); }}>Disconnect</button>
+    {#if !desk}<button class="button stop wide" onclick={() => { connection.close(); onhome(); }}>Disconnect</button>{/if}
   </Sheet>
 {:else if panel === "clipboard"}
-  <Sheet title="Copy and paste" onclose={() => (panel = "")}>
+  <Sheet title="Copy and paste" menu={desk ? "right" : undefined} onclose={() => (panel = "")}>
     <textarea id="clip" class="field" rows="5" bind:value={clipText} placeholder="Paste or type here" aria-label="Text to share"></textarea>
     <button class="button wide" disabled={!clipText} onclick={() => { connection.copyTo(clipText); panel = ""; }}>Put this on {name}’s clipboard</button>
     {#if !phone}<button class="button quiet wide" onclick={() => connection.copyFrom()}>Get what’s copied on {name}</button>{/if}
@@ -409,6 +442,25 @@
   .cover .button { background: #f2f3f4; color: #15181b; }
   .cover .button.dim { background: #25292d; color: #f2f3f4; }
   .wait { pointer-events: none; font-weight: 600; text-shadow: 0 1px 6px #000; }
+  .bar { display: flex; align-items: center; gap: 2px; height: 44px; padding: 0 6px; background: #15181b; color: #c4c9ce; font-size: 0.84rem; flex: none; user-select: none; -webkit-user-select: none; }
+  .bar button, .bar label { height: 32px; display: inline-flex; align-items: center; gap: 7px; padding: 0 10px; border-radius: 8px; white-space: nowrap; cursor: pointer; }
+  .bar :is(button, label):hover { background: #25292d; color: #fff; }
+  .bar button.on { background: #2c3135; color: #fff; }
+  .bar button:disabled { opacity: 0.4; background: none; cursor: default; }
+  .bar b { font-weight: 620; color: #f2f3f4; max-width: 16rem; overflow: hidden; text-overflow: ellipsis; }
+  .bar .end:hover { background: #ff7a40; color: #1a0d06; }
+  .bar input { position: absolute; opacity: 0; width: 1px; pointer-events: none; }
+  .bar label:focus-within { outline: 2px solid #a2a9b0; }
+  .gap { flex: 1; }
+  @media (max-width: 960px) { .bar span:not(.gap) { display: none; } }
+  .full .bar { position: absolute; z-index: 4; top: 8px; left: 50%; width: max-content; max-width: calc(100% - 16px); border-radius: 13px; box-shadow: 0 10px 34px rgb(0 0 0 / 0.5); translate: -50% -64px; visibility: hidden; transition: translate 180ms var(--ease), visibility 180ms; }
+  .full .bar.shown { translate: -50% 0; visibility: visible; }
+  .tab { position: absolute; z-index: 3; top: 0; left: 50%; translate: -50% 0; width: 76px; height: 11px; border-radius: 0 0 9px 9px; background: rgb(21 24 27 / 0.72); }
+  .tab::after { content: ""; position: absolute; inset: 4px 24px auto; height: 3px; border-radius: 2px; background: #c4c9ce; }
+  .desk :is(.cover, .wait) { inset: 44px 0 0; }
+  .desk .look { top: 56px; }
+  .desk .toast { bottom: 24px; }
+  .desk .terminal { top: auto; bottom: 0; height: min(46%, 26rem); border-top: 1px solid #2c3135; }
   nav { display: flex; justify-content: space-around; padding: 6px 8px calc(6px + var(--safe-bottom)); background: #15181b; }
   nav button { padding: 0 6px; display: grid; justify-items: center; align-content: center; gap: 1px; min-width: 60px; min-height: 52px; border-radius: 13px; font-size: 0.72rem; color: #c4c9ce; }
   nav button:active { background: #25292d; }
