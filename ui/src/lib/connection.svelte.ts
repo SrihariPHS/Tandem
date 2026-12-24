@@ -29,6 +29,10 @@ export class Connection {
   info = $state<HostState>();
   stream = $state<MediaStream>();
   display = $state<number>();
+  /** False while someone at the other computer still has to choose a screen; until then its video is black. */
+  picture = $state(true);
+  /** Nobody there chose a screen. */
+  refused = $state(false);
   clip = $state<string>();
   delay = $state<number>();
 
@@ -112,11 +116,15 @@ export class Connection {
       }
       case "answer":
         this.display = m.display ?? this.display;
+        this.picture = !m.waits;
+        this.refused = false;
         this.#pc?.setRemoteDescription({ type: "answer", sdp: m.sdp }).catch(() => this.#startView());
         break;
       case "ice":
         this.#pc?.addIceCandidate({ candidate: m.candidate, sdpMid: m.mid, sdpMLineIndex: m.line }).catch(() => {});
         break;
+      case "picture": this.picture = true; break;
+      case "noPicture": this.refused = true; break;
       case "display": this.display = m.id; break;
       case "pong": this.delay = performance.now() - m.n; break;
       case "clip": this.clip = m.text; break;
@@ -133,6 +141,12 @@ export class Connection {
     this.#watching = true;
     this.#quality = quality;
     if (this.status === "ready" && !this.#pc) this.#startView();
+  }
+
+  /** Asks the person at the other computer again. */
+  askAgain() {
+    this.refused = false;
+    this.#startView();
   }
 
   unwatch() {

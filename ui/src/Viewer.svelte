@@ -92,7 +92,7 @@
 
   /** Told twice: a Mac app's web view never reports a video frame as shown. */
   function firstFrame() {
-    if (!video.videoWidth) return;
+    if (!video.videoWidth || !connection.picture) return;
     sized();
     showing = true;
     stale = false;
@@ -102,6 +102,13 @@
       toast = "Turn your phone sideways for a bigger picture, or pinch to zoom in.";
     }
   }
+
+  // Lets the first real picture replace the black that came before it.
+  $effect(() => {
+    if (!connection.picture) return;
+    const t = setTimeout(firstFrame, 150);
+    return () => clearTimeout(t);
+  });
 
   /** Keeps the last picture on screen while reconnecting instead of going black. */
   function freeze() {
@@ -281,6 +288,14 @@
   }
   $effect(() => { if (connection.clip !== undefined) clipText = connection.clip; });
 
+  /** Wayland desktops ask the person sitting there which screen to share, every time. */
+  let slow = $state(false);
+  $effect(() => {
+    if (computer.os !== "linux" || connection.status !== "ready" || (showing && !stale)) return;
+    const t = setTimeout(() => (slow = true), 3000);
+    return () => { clearTimeout(t); slow = false; };
+  });
+
   const waiting = $derived(
     connection.status === "connecting" ? `Connecting to ${name}` : connection.status === "lost" ? "Reconnecting" : !showing || stale ? "Opening the screen" : "",
   );
@@ -328,8 +343,10 @@
       {#if phone}<h1>{name} isn’t being shared</h1><p>On that phone, open Tandem, choose <b>This phone</b>, then <b>Start sharing</b>. This page will carry on after that.</p>
       {:else}<h1>{name} needs one more step</h1><p>Open Tandem on that computer and follow <b>Let Tandem show the screen</b>. This page will carry on after that.</p>{/if}
     </div>
+  {:else if live && connection.refused}
+    <div class="cover"><h1>{name} did not share its screen</h1><p>Someone there needs to choose which screen to share.</p><button class="button" onclick={() => connection.askAgain()}>Ask again</button></div>
   {:else if waiting}
-    <div class="wait" role="status"><span class="spin"></span>{waiting}</div>
+    <div class="wait" role="status"><span class="spin"></span>{waiting}{#if slow}<p>{name} may be asking which screen to share. Choose it there to carry on.</p>{/if}</div>
   {/if}
 
   {#if live && showing && may?.control && !touch}
@@ -461,6 +478,7 @@
   .desk .look { top: 56px; }
   .desk .toast { bottom: 24px; }
   .desk .terminal { top: auto; bottom: 0; height: min(46%, 26rem); border-top: 1px solid #2c3135; }
+  .wait p { max-width: 24rem; font-weight: 400; color: #c4c9ce; }
   nav { display: flex; justify-content: space-around; padding: 6px 8px calc(6px + var(--safe-bottom)); background: #15181b; }
   nav button { padding: 0 6px; display: grid; justify-items: center; align-content: center; gap: 1px; min-width: 60px; min-height: 52px; border-radius: 13px; font-size: 0.72rem; color: #c4c9ce; }
   nav button:active { background: #25292d; }

@@ -86,9 +86,11 @@ fn factory() -> Arc<PeerConnectionFactory> {
 
 struct View {
     pc: PeerConnection,
-    capture: Mutex<Option<screen::Capture>>,
+    capture: Arc<Mutex<Option<screen::Capture>>>,
+    /// Starts the capture, which can wait on a person choosing a screen.
+    _opening: AbortOnDropHandle<()>,
     pump: Arc<Pump>,
-    limits: Mutex<Limits>,
+    limits: Arc<Mutex<Limits>>,
     display: Arc<RwLock<Display>>,
     _pump_task: AbortOnDropHandle<()>,
     _factory: Arc<PeerConnectionFactory>,
@@ -97,6 +99,7 @@ struct View {
 
 impl Drop for View {
     fn drop(&mut self) {
+        self.pump.leave();
         self.capture.lock().take();
         self.pc.close();
     }
@@ -221,30 +224,44 @@ impl Runner {
         let track = factory.create_video_track("screen", source);
         pc.add_track(track.into(), &["tandem"])?;
         let sdp = answer(&pc, &sdp, self.loopback).await?;
-        self.say(json!({"t": "answer", "sdp": sdp, "display": chosen.id}));
+        self.say(json!({"t": "answer", "sdp": sdp, "display": chosen.id, "waits": screen::asks()}));
+        let (slot, limits) = (Arc::new(Mutex::new(None::<screen::Capture>)), Arc::new(Mutex::new(limits)));
+        // Never awaited here: the viewer must still get answers while someone chooses.
+        let opening = {
+            let (slot, limits, out, pc) = (slot.clone(), limits.clone(), self.out.clone(), pc.clone());
+            tokio::spawn(async move {
+                let failed = match capture.await {
+                    Ok(Ok(c)) => {
+                        c.set_limits(*limits.lock());
+                        *slot.lock() = Some(c);
+                        let _ = out.send(Outgoing::Text(json!({"t": "picture"}).to_string())).await;
+                        return;
+                    }
+                    Ok(Err(e)) => e.to_string(),
+                    Err(e) => e.to_string(),
+                };
+                if screen::asks() {
+                    // Trying again would ask that person again, so leave it to the viewer.
+                    let _ = out.send(Outgoing::Text(json!({"t": "noPicture"}).to_string())).await;
+                } else {
+                    let _ = out.send(Outgoing::Text(json!({"t": "error", "message": failed}).to_string())).await;
+                    pc.close();
+                }
+            })
+        };
         self.view = Some(View {
             pc,
-            capture: Mutex::new(None),
+            capture: slot,
+            _opening: AbortOnDropHandle::new(opening),
             pump,
-            limits: Mutex::new(limits),
+            limits,
             display,
             _pump_task: pump_task,
             _factory: factory,
             _awake: crate::awake::Awake::new(),
         });
         self.set_viewing(true);
-        match capture.await? {
-            Ok(c) => {
-                if let Some(v) = &self.view {
-                    *v.capture.lock() = Some(c);
-                }
-                Ok(())
-            }
-            Err(e) => {
-                self.hide();
-                Err(e)
-            }
-        }
+        Ok(())
     }
 
     fn wire(&self, pc: &PeerConnection, display: Arc<RwLock<Display>>, pump: Arc<Pump>) {

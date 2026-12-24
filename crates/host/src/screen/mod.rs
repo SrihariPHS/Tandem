@@ -30,7 +30,7 @@ use serde::Serialize;
 use std::{
     sync::{
         Arc,
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -69,6 +69,11 @@ pub type Buffer = Box<dyn VideoBuffer>;
 
 pub use platform::{Capture, displays};
 
+/// Wayland desktops ask the person sitting there which screen to share, every time.
+pub fn asks() -> bool {
+    cfg!(all(target_os = "linux", not(feature = "test-screen"))) && std::env::var_os("WAYLAND_DISPLAY").is_some()
+}
+
 #[cfg(target_os = "macos")]
 pub use mac::open_privacy;
 
@@ -89,6 +94,7 @@ pub struct Pump {
     pace: Mutex<Pace>,
     drawn: AtomicU32,
     accepted: AtomicU32,
+    unwatched: AtomicBool,
 }
 
 /// Spots smaller than this share of the screen are clocks, spinners and blinking carets.
@@ -121,7 +127,16 @@ const HEARTBEAT: Duration = Duration::from_secs(1);
 
 impl Pump {
     pub fn new(source: NativeVideoSource) -> Arc<Self> {
-        Arc::new(Self { source, latest: Mutex::new(None), changed: Notify::new(), pace: Mutex::new(Pace { touched: Instant::now(), sent: None }), drawn: AtomicU32::new(0), accepted: AtomicU32::new(0) })
+        Arc::new(Self { source, latest: Mutex::new(None), changed: Notify::new(), pace: Mutex::new(Pace { touched: Instant::now(), sent: None }), drawn: AtomicU32::new(0), accepted: AtomicU32::new(0), unwatched: AtomicBool::new(false) })
+    }
+
+    /// The viewer left, so a capture still starting should give up.
+    pub fn leave(&self) {
+        self.unwatched.store(true, Ordering::Relaxed);
+    }
+    #[cfg_attr(any(target_os = "macos", target_os = "android"), allow(dead_code))]
+    fn left(&self) -> bool {
+        self.unwatched.load(Ordering::Relaxed)
     }
 
     /// Someone is using the screen, so everything on it is worth showing at once.

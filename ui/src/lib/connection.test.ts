@@ -86,3 +86,11 @@ it("leaves a slow but living connection alone", async () => {
   await vi.advanceTimersByTimeAsync(120_000);
   expect(FakeSocket.all.length).toBe(1);
 });
+
+it("does not count the black before someone picks a screen as the picture", async () => {
+  const { c, s } = await start();
+  s.hear({ t: "answer", sdp: "", display: 0, waits: true });
+  expect(c.picture).toBe(false);
+  s.hear({ t: "picture" });
+  expect(c.picture).toBe(true);
+});

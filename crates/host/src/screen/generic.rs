@@ -90,7 +90,7 @@ impl Capture {
         let shared = Arc::new(Mutex::new(limits));
         let (ready_tx, ready) = mpsc::channel::<Result<(), String>>();
         let thread = {
-            let (stop, shared) = (stop.clone(), shared.clone());
+            let (stop, shared, pump) = (stop.clone(), shared.clone(), pump.clone());
             thread::Builder::new().name("tandem-capture".into()).spawn(move || {
                 let Some(mut capturer) = capturer() else {
                     let _ = ready_tx.send(Err("This computer has no screen Tandem can capture".into()));
@@ -108,6 +108,10 @@ impl Capture {
                 let saw_failure = failed.clone();
                 capturer.start_capture(source, move |result| match result {
                     Ok(frame) => {
+                        // Until someone at a Wayland desktop picks a screen, the capturer hands over blanks.
+                        if ready_tx.is_some() && wayland() && frame.data().as_chunks::<4>().0.iter().all(|p| p[..3] == [0, 0, 0]) {
+                            return;
+                        }
                         if let Some(tx) = ready_tx.take() {
                             let _ = tx.send(Ok(()));
                         }
@@ -146,10 +150,14 @@ impl Capture {
         };
         let capture = Self { stop, limits: shared, thread: Some(thread) };
         // A Wayland portal prompt waits for a person, so allow time to answer it.
-        match ready.recv_timeout(Duration::from_secs(if wayland() { 60 } else { 5 })) {
-            Ok(Ok(())) => Ok(capture),
-            Ok(Err(e)) => bail!(e),
-            Err(_) => bail!("The screen did not produce a picture in time"),
+        let patience = Instant::now() + Duration::from_secs(if wayland() { 60 } else { 5 });
+        loop {
+            match ready.recv_timeout(Duration::from_millis(200)) {
+                Ok(Ok(())) => return Ok(capture),
+                Ok(Err(e)) => bail!(e),
+                Err(mpsc::RecvTimeoutError::Timeout) if !pump.left() && Instant::now() < patience => {}
+                Err(_) => bail!("The screen did not produce a picture in time"),
+            }
         }
     }
 
