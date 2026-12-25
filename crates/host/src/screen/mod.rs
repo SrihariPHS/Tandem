@@ -5,6 +5,9 @@
 #[cfg(not(any(target_os = "macos", target_os = "android")))]
 #[cfg_attr(feature = "test-screen", allow(dead_code))]
 mod generic;
+#[cfg(any(test, not(any(target_os = "macos", target_os = "android"))))]
+#[cfg_attr(feature = "test-screen", allow(dead_code))]
+mod damage;
 #[cfg(target_os = "macos")]
 #[cfg_attr(feature = "test-screen", allow(dead_code))]
 mod mac;

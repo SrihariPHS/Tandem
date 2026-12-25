@@ -58,21 +58,6 @@ pub struct Capture {
     thread: Option<thread::JoinHandle<()>>,
 }
 
-/// The share of the picture inside the smallest box holding every difference.
-fn share_changed(before: &[u8], now: &[u8], stride: usize) -> f64 {
-    if before.len() != now.len() || stride == 0 {
-        return 1.0;
-    }
-    let (mut rows, mut left, mut right) = (None, stride, 0);
-    for (y, (a, b)) in before.chunks(stride).zip(now.chunks(stride)).enumerate().filter(|(_, (a, b))| a != b) {
-        rows = Some((rows.map_or(y, |(first, _)| first), y));
-        left = left.min(a.iter().zip(b).position(|(a, b)| a != b).unwrap_or(0));
-        right = right.max(a.iter().zip(b).rposition(|(a, b)| a != b).unwrap_or(0) + 1);
-    }
-    let Some((first, last)) = rows else { return 0.0 };
-    ((last - first + 1) * (right - left)) as f64 / now.len() as f64
-}
-
 fn convert(frame: &DesktopFrame, limits: Limits) -> Buffer {
     let (w, h) = (frame.width(), frame.height());
     let mut full = I420Buffer::new(w as u32, h as u32);
@@ -117,12 +102,16 @@ impl Capture {
                         }
                         let limits = *frame_limits.lock();
                         let data = frame.data();
-                        if limits == previous_limits && previous == data {
+                        let changed = if limits == previous_limits {
+                            super::damage::update(&mut previous, data, frame.stride() as usize)
+                        } else {
+                            previous.clear();
+                            previous.extend_from_slice(data);
+                            1.0
+                        };
+                        if changed == 0.0 {
                             return;
                         }
-                        let changed = if limits == previous_limits { share_changed(&previous, data, frame.stride() as usize) } else { 1.0 };
-                        previous.clear();
-                        previous.extend_from_slice(data);
                         previous_limits = limits;
                         saw_change.store(true, Ordering::Relaxed);
                         pump.push(convert(&frame, limits), changed);
@@ -173,21 +162,5 @@ impl Drop for Capture {
             // The capturer may be inside a system call; never block a session on it.
             drop(t);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::share_changed;
-
-    #[test]
-    fn measures_the_box_around_what_changed() {
-        let before = vec![0u8; 100 * 50];
-        assert_eq!(share_changed(&before, &before, 100), 0.0);
-        let mut now = before.clone();
-        now[10 * 100 + 20] = 1;
-        now[19 * 100 + 29] = 1;
-        assert_eq!(share_changed(&before, &now, 100), 0.02);
-        assert_eq!(share_changed(&before[..100], &now, 100), 1.0);
     }
 }

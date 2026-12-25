@@ -42,11 +42,23 @@ pub struct Terminal {
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
 }
 
+// Evict before appending so a full ring never doubles its allocation.
+fn remember(history: &mut VecDeque<u8>, data: &[u8]) {
+    let tail = &data[data.len().saturating_sub(HISTORY)..];
+    let extra = (history.len() + tail.len()).saturating_sub(HISTORY);
+    history.drain(..extra);
+    history.extend(tail.iter().copied());
+}
+
 impl Terminal {
     /// History and live output from one instant, so nothing is lost or doubled.
     pub fn attach(&self) -> (Vec<u8>, broadcast::Receiver<Output>) {
         let history = self.history.lock();
-        (history.iter().copied().collect(), self.output.subscribe())
+        let (front, back) = history.as_slices();
+        let mut replay = Vec::with_capacity(history.len());
+        replay.extend_from_slice(front);
+        replay.extend_from_slice(back);
+        (replay, self.output.subscribe())
     }
 
     pub fn write(&self, data: &[u8]) -> std::io::Result<()> {
@@ -66,9 +78,7 @@ impl Terminal {
 
     fn record(&self, data: &[u8]) {
         let mut history = self.history.lock();
-        history.extend(data);
-        let extra = history.len().saturating_sub(HISTORY);
-        history.drain(..extra);
+        remember(&mut history, data);
         let _ = self.output.send(Output::Data(data.into()));
     }
 }
@@ -176,6 +186,19 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         false
+    }
+
+    #[test]
+    fn bounded_history_keeps_the_tail_without_growing() {
+        let mut ring = VecDeque::from(vec![1; HISTORY]);
+        let cap = ring.capacity();
+        remember(&mut ring, &[2; 17]);
+        assert_eq!(ring.capacity(), cap);
+        assert_eq!(ring.len(), HISTORY);
+        assert_eq!(ring[HISTORY - 18], 1);
+        assert_eq!(ring[HISTORY - 17], 2);
+        remember(&mut ring, &vec![3; HISTORY + 1]);
+        assert_eq!(ring, vec![3; HISTORY]);
     }
 
     #[test]

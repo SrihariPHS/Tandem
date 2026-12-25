@@ -94,3 +94,16 @@ it("does not count the black before someone picks a screen as the picture", asyn
   s.hear({ t: "picture" });
   expect(c.picture).toBe(true);
 });
+
+it.each(["127.0.0.1", "localhost", "::1", "[::1]"])("keeps local grants on %s and skips unchanged discovery writes", async (addr) => {
+  const { paired } = await import("./paired.svelte");
+  const save = vi.spyOn(localStorage, "setItem");
+  const local = { id: "local", addr, token: "t", name: "Mac", os: "macos", lastUsed: 0 };
+  paired.put(local);
+  paired.change(local.id, { addr: "100.64.0.2", name: "Mac" });
+  expect(paired.get(local.id)?.addr).toBe(local.addr);
+  expect(save).toHaveBeenCalledTimes(1);
+  paired.put({ ...local, id: "remote", addr: "100.64.0.3" });
+  paired.change("remote", { addr: "100.64.0.4" });
+  expect(paired.get("remote")?.addr).toBe("100.64.0.4");
+});

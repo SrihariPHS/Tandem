@@ -439,7 +439,11 @@ async fn upload(State(host): State<Arc<Host>>, Extension(caller): Extension<Call
                     anyhow::bail!("permission was withdrawn");
                 }
             }
+            file.flush().await?;
             file.sync_all().await?;
+            if !host.store.enabled() || !host.store.grant(&grant.id).is_some_and(|g| g.permissions.files) {
+                anyhow::bail!("permission was withdrawn");
+            }
             let target = free_path(&dir, &safe_file_name(&q.name));
             tokio::fs::rename(&partial, &target).await?;
             Ok(target)

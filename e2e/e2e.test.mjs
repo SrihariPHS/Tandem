@@ -32,6 +32,20 @@ test("scan the code, see the screen, and the computer shows who is watching", as
   assert.deepEqual(p.errors, []);
 });
 
+test("scan locally and reopen after discovery advertises the host on Tailscale", async () => {
+  const p = await connected();
+  const { id } = await (await fetch(BASE + "/api/hello")).json();
+  // No packet should ever leave loopback with a local pairing token.
+  const device = { id, here: true, addr: "100.64.0.2", name: "Discovered", online: true, tandem: true, os: "macos" };
+  await p.route(BASE + "/api/devices", (route) => route.fulfill({ json: { devices: [device] } }));
+  await p.goto(BASE + "/");
+  await p.waitForFunction(() => JSON.parse(localStorage.getItem("tandem.computers"))[0].name === "Discovered");
+  assert.equal(await p.evaluate(() => JSON.parse(localStorage.getItem("tandem.computers"))[0].addr), "127.0.0.1");
+  await p.locator(".device").first().click();
+  await live(p);
+  await p.context().close();
+});
+
 test("a stranger gets nothing without pairing", async () => {
   assert.equal((await fetch(BASE + "/api/devices")).status, 401);
   assert.equal((await post("/api/files?name=x", {}, { authorization: "Bearer nope" })).status, 401);

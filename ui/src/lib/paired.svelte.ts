@@ -26,6 +26,12 @@ class PairedList {
     this.#save();
   }
   change(id: string, part: Partial<Paired>) {
+    const current = this.get(id);
+    if (!current) return;
+    // A local pairing is bound to loopback. Discovery may also report the
+    // same host on Tailscale, where a local token must never be used.
+    if (part.addr && ["127.0.0.1", "localhost", "::1", "[::1]"].includes(current.addr.toLowerCase())) part = { ...part, addr: current.addr };
+    if ((Object.keys(part) as (keyof Paired)[]).every((key) => current[key] === part[key])) return;
     this.list = this.list.map((p) => (p.id === id ? { ...p, ...part } : p));
     this.#save();
   }
