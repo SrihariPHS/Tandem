@@ -12,11 +12,13 @@ use std::{
         Arc,
         atomic::{AtomicU32, Ordering},
     },
+    time::{Duration, Instant},
 };
 use tokio::sync::broadcast;
 
 const HISTORY: usize = 256 * 1024;
 const PER_GRANT: usize = 8;
+const LAST_OUTPUT: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Debug)]
 pub enum Output {
@@ -124,7 +126,7 @@ impl Terminals {
         self.open.lock().push(terminal.clone());
 
         let term = terminal.clone();
-        std::thread::Builder::new().name("tandem-pty".into()).spawn(move || {
+        let reading = std::thread::Builder::new().name("tandem-pty".into()).spawn(move || {
             let mut buf = [0u8; 16 * 1024];
             while let Ok(n @ 1..) = reader.read(&mut buf) {
                 term.record(&buf[..n]);
@@ -133,6 +135,12 @@ impl Terminals {
         let (all, term) = (self.clone(), terminal.clone());
         std::thread::Builder::new().name("tandem-pty-wait".into()).spawn(move || {
             let _ = child.wait();
+            // Its last output may still be on the way. Not for ever: something it started can keep the terminal open,
+            // and Windows never ends the output by itself.
+            let end = Instant::now() + LAST_OUTPUT;
+            while !reading.is_finished() && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(5));
+            }
             all.open.lock().retain(|t| t.id != term.id);
             let _ = term.output.send(Output::Exit);
         })?;
@@ -158,7 +166,6 @@ impl Terminals {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
 
     fn wait_for(t: &Terminal, needle: &str) -> bool {
         let end = Instant::now() + Duration::from_secs(10);
@@ -196,5 +203,25 @@ mod tests {
         assert!(all.list("a").is_empty());
         assert_eq!(all.list("b").len(), 1);
         b.kill();
+    }
+
+    #[tokio::test]
+    async fn the_last_output_comes_before_the_end() {
+        let all = Arc::new(Terminals::default());
+        let t = all.open("phone", 80, 24).unwrap();
+        t.write(b"echo ready-$((40+2))\n").unwrap();
+        assert!(wait_for(&t, "ready-42"));
+        let mut live = t.attach().1;
+        {
+            // A busy computer: the shell is gone before its last words have been passed on.
+            let _busy = t.history.lock();
+            t.write(b"echo last-$((40+2)); exit\n").unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let mut seen = String::new();
+        while let Ok(Ok(Output::Data(d))) = tokio::time::timeout(Duration::from_secs(10), live.recv()).await {
+            seen += &String::from_utf8_lossy(&d);
+        }
+        assert!(seen.contains("last-42"), "{seen:?}");
     }
 }
