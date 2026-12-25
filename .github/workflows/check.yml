@@ -39,17 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Linux and Windows machines start at once, so their work is split. Mac ones are scarce, so one does everything.
-        include:
-          - { os: ubuntu-24.04, do: lint, cache: debug }
-          - { os: ubuntu-24.04, do: e2e desktop, cache: release }
-          - { os: ubuntu-24.04, do: networks measure, cache: release }
-          - { os: ubuntu-24.04, do: installers, cache: installers }
-          - { os: windows-2025, do: lint, cache: debug }
-          - { os: windows-2025, do: e2e desktop, cache: release }
-          - { os: windows-2025, do: installers, cache: installers }
-          - { os: macos-latest, do: lint e2e measure installers, cache: all }
-    name: host (${{ matrix.os }}, ${{ matrix.do }})
+        os: [ubuntu-24.04, windows-2025, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults: { run: { shell: bash } }
@@ -74,25 +64,18 @@ jobs:
             xvfb xterm openbox x11-utils xclip libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev rpm
           echo "CC=clang-21" >> "$GITHUB_ENV"; echo "CXX=clang++-21" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
-        with: { cache-on-failure: true, shared-key: "${{ matrix.os }}-${{ matrix.cache }}" }
-      - name: Lint
-        if: contains(matrix.do, 'lint')
-        run: rustup component add clippy && cargo clippy --workspace --all-targets -- -D warnings
-      - name: Test
-        if: contains(matrix.do, 'lint')
-        run: cargo test --workspace
+        with: { cache-on-failure: true }
+      - run: rustup component add clippy
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
       # Built in the same folder as the real one, so that its dependencies are compiled once, then set aside.
       - name: Build with the synthetic screen
-        if: contains(matrix.do, 'e2e') || contains(matrix.do, 'measure')
         run: |
           cargo build --release -p tandem-host --features test-screen
           mkdir -p target/test-screen && cp target/release/tandem${{ runner.os == 'Windows' && '.exe' || '' }} target/test-screen/
-      - name: Build
-        if: contains(matrix.do, 'e2e')
-        run: cargo build --release -p tandem-host
+      - run: cargo build --release -p tandem-host
       # Tandem only ever connects over Tailscale addresses, so lend the runner one.
       - name: Stand-in Tailscale address
-        if: contains(matrix.do, 'e2e') || contains(matrix.do, 'measure')
         run: |
           case "$RUNNER_OS" in
             Linux) sudo ip link add tandem0 type dummy && sudo ip addr add 100.64.0.1/32 dev tandem0 && sudo ip link set tandem0 up ;;
@@ -100,13 +83,11 @@ jobs:
             Windows) powershell -File e2e/windows-address.ps1 ;;
           esac
       - run: npm ci
-        if: contains(matrix.do, 'e2e') || contains(matrix.do, 'measure')
         working-directory: e2e
       - name: End to end, synthetic screen
-        if: contains(matrix.do, 'e2e')
         run: TANDEM_BIN="$PWD/target/test-screen/tandem${{ runner.os == 'Windows' && '.exe' || '' }}" e2e/run.sh
       - name: End to end, real desktop
-        if: ${{ !cancelled() && contains(matrix.do, 'desktop') }}
+        if: ${{ !cancelled() && runner.os != 'macOS' }}
         working-directory: e2e
         run: |
           export TANDEM_BIN="$PWD/../target/release/tandem" TANDEM_SHOT="$RUNNER_TEMP/desktop.png"
@@ -116,21 +97,21 @@ jobs:
             TANDEM_BIN="$TANDEM_BIN.exe" npm run desktop
           fi
       - name: Bad networks
-        if: contains(matrix.do, 'networks')
+        if: runner.os == 'Linux'
         working-directory: e2e
         run: TANDEM_BIN="$PWD/../target/test-screen/tandem" node network.mjs
       - name: Measure
         working-directory: e2e
         run: TANDEM_BIN="$PWD/../target/test-screen/tandem${{ runner.os == 'Windows' && '.exe' || '' }}" node bench.mjs
-        if: contains(matrix.do, 'measure')
+        if: runner.os != 'Windows'
       - name: Installers
-        if: ${{ !cancelled() && contains(matrix.do, 'installers') }}
+        if: ${{ !cancelled() }}
         working-directory: apps/desktop
         run: npx --yes @tauri-apps/cli@2 build --ci
       - uses: actions/upload-artifact@v4
-        if: ${{ always() && (contains(matrix.do, 'e2e') || contains(matrix.do, 'installers')) }}
+        if: always()
         with:
-          name: tandem-${{ matrix.os }}${{ matrix.do == 'installers' && '-installers' || '' }}
+          name: tandem-${{ matrix.os }}
           if-no-files-found: ignore
           path: |
             target/release/tandem
