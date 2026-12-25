@@ -6,12 +6,13 @@
   import { forget } from "./lib/connection.svelte";
   import { canShare, inApp, parseCode, scan } from "./lib/native";
   import { paired } from "./lib/paired.svelte";
-  import { rows } from "./lib/devices";
+  import { rows, type Row } from "./lib/devices";
   import type { Listed } from "./lib/types";
 
   let { onopen, onpair, onshare, local }: { /** A key for this computer’s own Tandem, when it can be asked. */ local?: string; onshare: () => void; onopen: (id: string) => void; onpair: (addr: string, code?: string) => void } = $props();
 
   let listed = $state<Listed[]>();
+  let pending = false;
   let looking = $state(true);
   /** The steps for adding a computer, also shown when there are none yet. */
   let guide = $state(false);
@@ -20,13 +21,32 @@
   let editing = $state(false);
 
   async function look() {
+    if (pending) return;
+    pending = true;
     looking = true;
     // Any computer you are paired with can describe the rest; first answer wins.
     const from = local ? [{ addr: "127.0.0.1", token: local }] : paired.list;
     listed = await Promise.any(from.map(listDevices)).catch(() => listed);
     for (const d of listed ?? []) if (d.id && paired.get(d.id)) paired.change(d.id, { addr: d.addr, name: d.name });
+    pending = false;
     looking = false;
-    join();
+    if (!local) join();
+  }
+
+  let opening = $state("");
+  let disposed = false;
+  $effect(() => () => { disposed = true; });
+
+  async function connect(r: Row) {
+    if (r.paired && r.id) return onopen(r.id);
+    if (!local || !r.linked) return onpair(r.addr);
+    opening = r.addr;
+    const device = await pair(r.addr, undefined, AbortSignal.timeout(10000), true).catch(() => undefined);
+    if (disposed) return;
+    opening = "";
+    if (!device) return onpair(r.addr);
+    paired.put(device);
+    onopen(device.id);
   }
 
   /** Linked devices already allow this one, so nobody is asked anything. */
@@ -79,7 +99,9 @@
 
 <svelte:document onvisibilitychange={() => !document.hidden && look()} />
 
-{#if local && (guide || (!mine.length && !unpaired.length))}
+{#if local && looking && !listed && !mine.length && !guide}
+<main class="page"><p class="soft seek" role="status"><span class="spin"></span>Checking your devices…</p></main>
+{:else if local && (guide || (!mine.length && !unpaired.length))}
 <main class="page">
   {#if guide}<button class="link back" onclick={() => (guide = false)}>Back to your devices</button>{/if}
   <h1>{mine.length ? "Add another device" : "Use your other devices from here"}</h1>
@@ -127,20 +149,23 @@
   {#if canShare}<Updates />{/if}
 </main>
 {:else}
-<main class="page">
+<main class={["page", { desktop: !!local }]}>
   <header>
     <h1>Your devices</h1>
-    {#if looking && !listed}<span class="spin soft" role="status" aria-label="Checking your devices"></span>{/if}
+    {#if local}<button class="link" disabled={looking} onclick={look}>{looking ? "Checking…" : "Refresh"}</button>
+    {:else if looking && !listed}<span class="spin soft" role="status" aria-label="Checking your devices"></span>{/if}
   </header>
 
   {#if mine.length}
     <ul>
       {#each mine as r (r.key)}
         <li>
-          <button class="device" disabled={!r.paired && r.state !== "online"} onclick={() => (r.paired && r.id ? onopen(r.id) : onpair(r.addr))}>
+          <button class="device" disabled={!!opening || (!r.paired && r.state !== "online") || (!!local && (r.state === "offline" || r.state === "waiting"))} onclick={() => connect(r)}>
             <span class="glyph"><Icon name={r.os === "android" || r.os === "iOS" ? "phone" : "computer"} size={26} /></span>
             <span class="text"><b>{r.name}</b><span class="soft state"><i class={r.state} aria-hidden="true"></i>{r.note}</span></span>
-            {#if r.paired}<Icon name="next" size={20} />{/if}
+            {#if local}
+              {#if r.state === "online" || (r.paired && r.state === "unknown")}<span class="connect">{opening === r.addr ? "Opening…" : "Connect"}</span>{/if}
+            {:else if r.paired}<Icon name="next" size={20} />{/if}
           </button>
           {#if editing && r.linked}<p class="soft linked">Linked. To remove it, open Tandem on one of your computers and look under Linked devices.</p>
           {:else if editing && r.id}<button class="link" onclick={() => { forget(r.id!); paired.remove(r.id!); }}>Remove {r.name}</button>{/if}
@@ -160,7 +185,7 @@
   {/if}
   <footer>
     <button class="button quiet" onclick={() => (guide = true)}>Add a device</button>
-    {#if mine.length}<button class="link" onclick={() => (editing = !editing)}>{editing ? "Done" : "Edit list"}</button>{/if}
+    {#if mine.some(r => !r.linked)}<button class="link" onclick={() => (editing = !editing)}>{editing ? "Done" : "Edit list"}</button>{/if}
   </footer>
   {#if canShare}<Updates />{/if}
 </main>
@@ -181,6 +206,15 @@
 {/if}
 
 <style>
+  .desktop { gap: 1rem; }
+  .desktop h1 { font-size: 1.55rem; }
+  .desktop .device { padding: 0.9rem; gap: 0.75rem; border: 1px solid var(--line); border-radius: 14px; }
+  .desktop .device:enabled:hover { border-color: var(--soft); }
+  .desktop .device:disabled { cursor: default; }
+  .desktop .device:disabled .glyph { color: var(--soft); }
+  .desktop .glyph { width: 40px; height: 40px; border-radius: 10px; }
+  .connect { background: var(--ink); color: var(--ground); font-weight: 600; font-size: 0.9rem; border-radius: 10px; padding: 0.5rem 0.85rem; }
+
   main { display: grid; gap: 1.6rem; justify-items: stretch; }
   .back { align-self: start; }
   .first { min-height: 100dvh; display: flex; flex-direction: column; align-items: stretch; gap: 1.4rem; padding-top: calc(var(--safe-top) + 1rem); }

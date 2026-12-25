@@ -5,7 +5,7 @@
   import { call } from "./lib/api";
   import type { Permissions } from "./lib/types";
 
-  let { token, onback, onasked, onwatched }: { token: string; onback?: () => void; onasked?: () => void; onwatched?: (on: boolean) => void } = $props();
+  let { token, onback, onlinked, onasked, onwatched }: { token: string; onback?: () => void; onlinked?: () => void; onasked?: () => void; onwatched?: (on: boolean) => void } = $props();
 
   interface Device { id: string; name: string; permissions: Permissions; lastSeen: number; linked: boolean }
   interface State {
@@ -35,7 +35,9 @@
     untrack(async () => {
       while (!stop.signal.aborted) {
         try {
+          const initial = !now;
           now = await call<State>(LOCAL, `/api/admin/state?since=${now?.version ?? 0}`, { token, signal: stop.signal });
+          if (initial && (now.links.length || now.devices.length) && !now.requests.length && !now.sessions.some(s => s.viewing)) onlinked?.();
           lost = false;
         } catch {
           if (stop.signal.aborted) return;
@@ -168,6 +170,9 @@
         {/if}
       {/if}
 
+      {#if now.links.length || now.devices.length}
+      <details open={android}>
+        <summary>Manage device access</summary>
       {#if now.links.length}
         <section>
           <h2>Linked devices</h2>
@@ -212,6 +217,8 @@
         </section>
       {/if}
 
+      </details>
+      {/if}
       <label class="switch master"><span>Allow connections</span><input type="checkbox" role="switch" checked={now.enabled} onchange={(e) => act({ do: "enable", on: e.currentTarget.checked })} /></label>
       {#if now.openAtLogin !== null}<label class="switch"><span>Open when I sign in<small>So you can connect without starting Tandem first.</small></span><input type="checkbox" role="switch" checked={now.openAtLogin} onchange={(e) => act({ do: "openAtLogin", on: e.currentTarget.checked })} /></label>{/if}
       {#if !now.inputAllowed}<p class="soft">Looking only. <button class="link" onclick={() => (skipped = false)}>Finish setup</button></p>{/if}
@@ -222,6 +229,8 @@
 </main>
 
 <style>
+  summary { cursor: pointer; font-weight: 600; padding: 0.65rem 0; }
+  details section { margin-top: 1rem; }
   main { display: grid; gap: 1.5rem; }
   .back { justify-self: start; }
   header, section { display: grid; gap: 0.6rem; }

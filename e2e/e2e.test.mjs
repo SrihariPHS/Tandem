@@ -315,3 +315,21 @@ test("the app's own window checks GitHub only on request and retries offline", a
   assert.equal(await link.getAttribute("href"), "https://github.com/SrihariPHS/Tandem/releases/tag/v99.1.0");
   await p.close();
 });
+
+test("the app's own window puts Connect first for linked devices", async () => {
+  const p = await phone(b);
+  const peer = { id: "remote", addr: "localhost", name: "Studio Mac", os: "macOS", linked: true, online: true, tandem: true };
+  const now = await host.state();
+  await p.route("**/api/admin/state*since=0", r => r.fulfill({ json: { ...now, links: [peer] } }));
+  await p.route("**/api/devices", r => r.fulfill({ json: { devices: [peer, { ...peer, id: "phone", name: "Phone", addr: "100.90.1.2", online: false, tandem: false }] } }));
+  await p.route("**/api/hello", r => r.fulfill({ json: peer }));
+  await p.route("**/api/pair", r => r.fulfill({ json: { status: "allowed", token: "test-token" } }));
+  await p.goto(`${BASE}/#local=${host.token}`);
+  const connect = p.getByRole("button", { name: /Studio Mac.*Connect/ });
+  await connect.waitFor({timeout:5000});
+  assert.ok(await p.getByRole("button", { name: /Phone.*Offline/ }).isDisabled());
+  assert.equal(await p.getByRole("button", { name: "Unlink" }).count(), 0);
+  await connect.click();
+  await p.waitForURL(/\/window#view=remote/, { timeout: 5000 });
+  await p.context().close();
+});

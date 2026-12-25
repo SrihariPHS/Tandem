@@ -8,6 +8,7 @@
   let { token }: { token: string } = $props();
 
   let side = $state<"here" | "there">("here");
+  let chosen = false;
   let pairing = $state<{ addr: string; code?: string }>();
   let watched = $state(false);
 
@@ -19,14 +20,14 @@
 
 <div class="bar">
   <div class="sides" role="group" aria-label="What to show">
-    <button aria-pressed={side === "here"} onclick={() => (side = "here")}>{#if watched}<i class="dot" title="Being viewed now"></i>{/if}This computer</button>
-    <button aria-pressed={side === "there"} onclick={() => { side = "there"; pairing = undefined; }}>Other devices</button>
+    <button aria-pressed={side === "there"} onclick={() => { chosen = true; side = "there"; pairing = undefined; }}>Other devices</button>
+    <button aria-pressed={side === "here"} onclick={() => { chosen = true; side = "here"; }}>{#if watched}<i class="dot"></i>Sharing screen{:else}This computer{/if}</button>
   </div>
 </div>
 
 <!-- Kept running while hidden: a device asking to join must always be seen. -->
 <div hidden={side !== "here"}>
-  <Computer {token} onasked={() => (side = "here")} onwatched={(on) => (watched = on)} />
+  <Computer {token} onlinked={() => { if (!chosen) side = "there"; }} onasked={() => { chosen = true; side = "here"; }} onwatched={(on) => (watched = on)} />
 </div>
 {#if side === "there"}
   {#if !canView}
