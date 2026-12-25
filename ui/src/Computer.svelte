@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Updates from "./Updates.svelte";
   import { appInfo } from "./lib/native";
   import { untrack } from "svelte";
   import { call } from "./lib/api";
@@ -217,6 +218,7 @@
     {/if}
     {#if lost}<p class="bad" role="alert">Tandem stopped answering. Open it again to continue.</p>{/if}
   {/if}
+  {#if !onback}<Updates />{/if}
 </main>
 
 <style>

@@ -294,3 +294,24 @@ test("a device asking to join is seen from the app's other side", async () => {
   assert.deepEqual(answered, { do: "deny", request: "r" });
   await p.context().close();
 });
+
+test("the app's own window checks GitHub only on request and retries offline", async () => {
+  const p = await phone(b);
+  let checks = 0;
+  await p.route("https://api.github.com/repos/SrihariPHS/Tandem/releases/latest", (r) => {
+    checks++;
+    assert.equal(r.request().headers().referer, undefined);
+    assert.equal(r.request().headers().authorization, undefined);
+    return checks === 1 ? r.abort() : r.fulfill({ json: { tag_name: "v99.1.0" } });
+  });
+  await p.goto(`${BASE}/#local=${host.token}`);
+  const check = p.getByRole("button", { name: "Check for updates" });
+  await check.waitFor();
+  assert.equal(checks, 0);
+  await check.click();
+  await p.getByText("Browse releases").waitFor();
+  await p.getByRole("button", { name: "Check again" }).click();
+  const link = p.getByRole("link", { name: "Get Tandem 99.1.0 on GitHub" });
+  assert.equal(await link.getAttribute("href"), "https://github.com/SrihariPHS/Tandem/releases/tag/v99.1.0");
+  await p.close();
+});

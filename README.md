@@ -6,7 +6,9 @@ See and use your own computers and Android phones from any of your devices, over
 - **Your terminal, still running.** Commands continue when you lock the phone or lose signal.
 - **Your rules.** Each device is allowed once, at the computer, and can be limited or removed at any moment. The computer always shows when someone is looking.
 
-> This is the rebuilt Tandem, in development on the `rebuild/one-tandem` branch. Nothing here has been released. What has and hasn't been tested is in [docs/STATUS.md](docs/STATUS.md).
+[Download the latest release](https://github.com/SrihariPHS/Tandem/releases/latest) · [Testing and platform limits](docs/STATUS.md)
+
+To update, choose **This computer → Check for updates** or scroll to the bottom of the Android device list. Tandem checks GitHub only when asked. Open the release, finish your sessions and install the download for your device. Keep your existing data folder. If Android reports a signing conflict, keep the installed app and use an update from the same signer. Uninstalling erases local pairings.
 
 ## Set it up
 

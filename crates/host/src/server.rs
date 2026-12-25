@@ -588,7 +588,7 @@ async fn page(method: Method, uri: Uri) -> Response {
             (header::CACHE_CONTROL, cache.into()),
             (
                 header::CONTENT_SECURITY_POLICY,
-                format!("default-src 'self'; connect-src 'self' http://*:{0} ws://*:{0}; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'", port()),
+                format!("default-src 'self'; connect-src 'self' https://api.github.com/repos/SrihariPHS/Tandem/releases/latest http://*:{0} ws://*:{0}; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'", port()),
             ),
         ],
         file.data,

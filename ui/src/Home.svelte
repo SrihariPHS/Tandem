@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Updates from "./Updates.svelte";
   import Icon from "./Icon.svelte";
   import Sheet from "./Sheet.svelte";
   import { listDevices, pair } from "./lib/api";
@@ -123,6 +124,7 @@
     <button class={inApp ? "link" : "button quiet wide"} onclick={() => (adding = true)}>Type the computer’s name instead</button>
     {#if canShare && !guide}<button class="link" onclick={onshare}>Or share this phone’s screen</button>{/if}
   </div>
+  {#if canShare}<Updates />{/if}
 </main>
 {:else}
 <main class="page">
@@ -160,6 +162,7 @@
     <button class="button quiet" onclick={() => (guide = true)}>Add a device</button>
     {#if mine.length}<button class="link" onclick={() => (editing = !editing)}>{editing ? "Done" : "Edit list"}</button>{/if}
   </footer>
+  {#if canShare}<Updates />{/if}
 </main>
 {/if}
 

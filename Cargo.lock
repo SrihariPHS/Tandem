@@ -4509,7 +4509,7 @@ dependencies = [
 
 [[package]]
 name = "tandem-android"
-version = "2.0.0-dev"
+version = "2.0.1"
 dependencies = [
  "android_logger",
  "anyhow",
@@ -4524,7 +4524,7 @@ dependencies = [
 
 [[package]]
 name = "tandem-desktop"
-version = "2.0.0-dev"
+version = "2.0.1"
 dependencies = [
  "anyhow",
  "tandem-host",
@@ -4541,7 +4541,7 @@ dependencies = [
 
 [[package]]
 name = "tandem-host"
-version = "2.0.0-dev"
+version = "2.0.1"
 dependencies = [
  "anyhow",
  "arboard",
