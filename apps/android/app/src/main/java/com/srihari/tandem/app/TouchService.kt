@@ -28,53 +28,51 @@ class TouchService : AccessibilityService() {
     override fun onInterrupt() = Unit
     override fun onDestroy() { if (current === this) { current = null; Native.changed() } }
 
-    /* One finger. Android takes a touch in pieces: each must finish before the
-       next continues it, so movement meanwhile is merged into the newest place. */
+    /* One finger. Android takes a touch in pieces, and each must finish before the
+       next begins, so what arrives meanwhile waits its turn. Only the newest place
+       of a movement is kept. */
+    private val coming = ArrayDeque<Pair<Int, PointF>>()
     private var stroke: StrokeDescription? = null
     private var at = PointF()
-    private var want = PointF()
     private var busy = false
-    private var lifted = false
-    /** A finger went down while something else was still being drawn: it starts as soon as that ends. */
-    private var waiting = false
+    private var wheel = PointF()
     private var rolled = PointF()
 
     private fun place(x: Float, y: Float) = Screen.size(this).let { PointF(x * (it.x - 1), y * (it.y - 1)) }
 
     fun touch(phase: Int, x: Float, y: Float) { main.post {
-        want = place(x, y)
-        when (phase) {
-            0 -> { stroke = null; lifted = false; at = want; if (busy) waiting = true else begin() }
-            2 -> { lifted = true; if (!busy) proceed() }
-            else -> if (!busy) proceed()
-        }
+        if (coming.lastOrNull()?.first == 1) coming.removeLast()
+        coming.addLast(phase to place(x, y))
+        if (!busy) proceed()
     } }
 
-    private fun begin() { waiting = false; send(StrokeDescription(Path().apply { moveTo(at.x, at.y) }, 0, 10, true)) }
-
     private fun proceed() {
-        val going = stroke ?: return
-        if (want == at && !lifted) return
-        val path = Path().apply { moveTo(at.x, at.y); if (want != at) lineTo(want.x, want.y) }
-        at = want
-        send(going.continueStroke(path, 0, 16, !lifted))
+        while (true) {
+            val (phase, to) = coming.removeFirstOrNull() ?: return if (stroke == null) roll() else Unit
+            if (phase == 0) { at = to; return send(StrokeDescription(Path().apply { moveTo(at.x, at.y) }, 0, 10, true)) }
+            val going = stroke ?: continue
+            if (phase == 1 && to == at) continue
+            val path = Path().apply { moveTo(at.x, at.y); if (to != at) lineTo(to.x, to.y) }
+            at = to
+            return send(going.continueStroke(path, 0, 16, phase == 1))
+        }
     }
 
     private fun send(next: StrokeDescription) {
         busy = true
         stroke = next.takeIf { it.willContinue() }
         val done = object : GestureResultCallback() {
-            override fun onCompleted(g: GestureDescription?) { busy = false; if (waiting) begin() else if (stroke != null) proceed() else roll() }
+            override fun onCompleted(g: GestureDescription?) { busy = false; proceed() }
             // The owner touched the screen, which always wins.
-            override fun onCancelled(g: GestureDescription?) { busy = false; stroke = null; waiting = false }
+            override fun onCancelled(g: GestureDescription?) { busy = false; stroke = null; coming.clear() }
         }
-        if (!dispatchGesture(GestureDescription.Builder().addStroke(next).build(), done, main)) { busy = false; stroke = null }
+        if (!dispatchGesture(GestureDescription.Builder().addStroke(next).build(), done, main)) { busy = false; stroke = null; coming.clear() }
     }
 
     /** A wheel becomes a short swipe. Turns that arrive during one are added together. */
     fun scroll(x: Float, y: Float, dx: Float, dy: Float) { main.post {
-        if (stroke != null) return@post
-        want = place(x, y)
+        if (stroke != null || coming.isNotEmpty()) return@post
+        wheel = place(x, y)
         rolled.offset(dx, dy)
         if (!busy) roll()
     } }
@@ -82,9 +80,9 @@ class TouchService : AccessibilityService() {
     private fun roll() {
         if (rolled.length() < 1f) return
         val (screen, scale) = Screen.size(this) to resources.displayMetrics.density
-        val to = PointF((want.x - rolled.x * scale).coerceIn(1f, screen.x - 2f), (want.y - rolled.y * scale).coerceIn(1f, screen.y - 2f))
+        val to = PointF((wheel.x - rolled.x * scale).coerceIn(1f, screen.x - 2f), (wheel.y - rolled.y * scale).coerceIn(1f, screen.y - 2f))
         rolled = PointF()
-        send(StrokeDescription(Path().apply { moveTo(want.x, want.y); lineTo(to.x, to.y) }, 0, 90, false))
+        send(StrokeDescription(Path().apply { moveTo(wheel.x, wheel.y); lineTo(to.x, to.y) }, 0, 90, false))
     }
 
     /* Keys and text */
