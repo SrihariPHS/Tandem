@@ -2,7 +2,9 @@ name: Check
 on:
   push:
     branches: [main, "rebuild/**"]
+    paths-ignore: ["**.md"]
   pull_request:
+    paths-ignore: ["**.md"]
 permissions:
   contents: read
 concurrency:
@@ -41,6 +43,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults: { run: { shell: bash } }
+    env:
+      # What the Mac app is built for. Set for every step, or the installer compiles all of WebRTC's bindings again.
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v4
@@ -63,8 +68,12 @@ jobs:
       - run: rustup component add clippy
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      # Built in the same folder as the real one, so that its dependencies are compiled once, then set aside.
+      - name: Build with the synthetic screen
+        run: |
+          cargo build --release -p tandem-host --features test-screen
+          mkdir -p target/test-screen && cp target/release/tandem${{ runner.os == 'Windows' && '.exe' || '' }} target/test-screen/
       - run: cargo build --release -p tandem-host
-      - run: cargo build --release -p tandem-host --features test-screen --target-dir target/test-screen
       # Tandem only ever connects over Tailscale addresses, so lend the runner one.
       - name: Stand-in Tailscale address
         run: |
@@ -76,7 +85,7 @@ jobs:
       - run: npm ci
         working-directory: e2e
       - name: End to end, synthetic screen
-        run: TANDEM_BIN="$PWD/target/test-screen/release/tandem${{ runner.os == 'Windows' && '.exe' || '' }}" e2e/run.sh
+        run: TANDEM_BIN="$PWD/target/test-screen/tandem${{ runner.os == 'Windows' && '.exe' || '' }}" e2e/run.sh
       - name: End to end, real desktop
         if: ${{ !cancelled() && runner.os != 'macOS' }}
         working-directory: e2e
@@ -90,10 +99,10 @@ jobs:
       - name: Bad networks
         if: runner.os == 'Linux'
         working-directory: e2e
-        run: TANDEM_BIN="$PWD/../target/test-screen/release/tandem" node network.mjs
+        run: TANDEM_BIN="$PWD/../target/test-screen/tandem" node network.mjs
       - name: Measure
         working-directory: e2e
-        run: TANDEM_BIN="$PWD/../target/test-screen/release/tandem${{ runner.os == 'Windows' && '.exe' || '' }}" node bench.mjs
+        run: TANDEM_BIN="$PWD/../target/test-screen/tandem${{ runner.os == 'Windows' && '.exe' || '' }}" node bench.mjs
         if: runner.os != 'Windows'
       - name: Installers
         if: ${{ !cancelled() }}
@@ -107,7 +116,7 @@ jobs:
           path: |
             target/release/tandem
             target/release/tandem.exe
-            target/test-screen/release/tandem
+            target/test-screen/tandem
             target/release/bundle/dmg/*.dmg
             target/release/bundle/nsis/*.exe
             target/release/bundle/deb/*.deb
@@ -123,9 +132,9 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: ui, path: ui/dist }
       - uses: actions/setup-java@v5
-        with: { distribution: temurin, java-version: 21 }
+        with: { distribution: temurin, java-version: 21, cache: gradle }
       - uses: gradle/actions/setup-gradle@v5
-        with: { gradle-version: 9.9.4 }
+        with: { gradle-version: 9.9.4, cache-disabled: true } # its own cache is only ever saved from main
       - run: rustup target add aarch64-linux-android
       - uses: Swatinem/rust-cache@v2
         with: { key: android }
@@ -138,7 +147,8 @@ jobs:
 
   ios:
     needs: ui
-    runs-on: macos-latest
+    # Intel, because the wait for an Apple silicon machine is long and sometimes ends in none at all.
+    runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5

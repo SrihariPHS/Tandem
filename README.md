@@ -54,10 +54,10 @@ The phone apps are in `apps/ios` (Xcode) and `apps/android` (Gradle).
 ```sh
 cargo test                                               # rules and boundaries
 cd ui && npm test                                        # gestures and typing
-cargo build --release --features test-screen --target-dir target/test-screen
+cargo build --release --features test-screen && mkdir -p target/test-screen && cp target/release/tandem target/test-screen/
 cd e2e && npm ci
-TANDEM_BIN=$PWD/../target/test-screen/release/tandem ./run.sh           # pairing, denial, recovery
-TANDEM_BIN=$PWD/../target/test-screen/release/tandem node bench.mjs     # speed and cost
+TANDEM_BIN=$PWD/../target/test-screen/tandem ./run.sh           # pairing, denial, recovery
+TANDEM_BIN=$PWD/../target/test-screen/tandem node bench.mjs     # speed and cost
 ```
 
 Coming from the earlier Tandem? See [docs/MIGRATION.md](docs/MIGRATION.md).
