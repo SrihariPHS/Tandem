@@ -123,6 +123,11 @@ struct Runner {
     told: (bool, bool),
 }
 
+/// Keeps the first capture, unless the viewer switched display while it was starting.
+fn first<T>(slot: &Mutex<Option<T>>, capture: T) {
+    slot.lock().get_or_insert(capture);
+}
+
 /// Whether the system itself lets Tandem show the screen, and touch it.
 fn allowed() -> (bool, bool) {
     (screen::allowed(), crate::input::allowed())
@@ -233,13 +238,16 @@ impl Runner {
                 let failed = match capture.await {
                     Ok(Ok(c)) => {
                         c.set_limits(*limits.lock());
-                        *slot.lock() = Some(c);
+                        first(&slot, c);
                         let _ = out.send(Outgoing::Text(json!({"t": "picture"}).to_string())).await;
                         return;
                     }
                     Ok(Err(e)) => e.to_string(),
                     Err(e) => e.to_string(),
                 };
+                if slot.lock().is_some() {
+                    return; // the display switched to is showing
+                }
                 if screen::asks() {
                     // Trying again would ask that person again, so leave it to the viewer.
                     let _ = out.send(Outgoing::Text(json!({"t": "noPicture"}).to_string())).await;
@@ -646,6 +654,16 @@ pub async fn run(host: Arc<Host>, socket: WebSocket, grant: crate::store::Grant,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_slow_first_capture_does_not_undo_a_display_switch() {
+        let slot = Mutex::new(None);
+        first(&slot, "main display");
+        assert_eq!(*slot.lock(), Some("main display"));
+        *slot.lock() = Some("the one switched to");
+        first(&slot, "main display");
+        assert_eq!(*slot.lock(), Some("the one switched to"));
+    }
 
     #[test]
     fn a_habitual_720p_limit_is_lifted() {

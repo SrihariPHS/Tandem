@@ -35,6 +35,8 @@ class TouchService : AccessibilityService() {
     private var want = PointF()
     private var busy = false
     private var lifted = false
+    /** A finger went down while something else was still being drawn: it starts as soon as that ends. */
+    private var waiting = false
     private var rolled = PointF()
 
     private fun place(x: Float, y: Float) = Screen.size(this).let { PointF(x * (it.x - 1), y * (it.y - 1)) }
@@ -42,13 +44,13 @@ class TouchService : AccessibilityService() {
     fun touch(phase: Int, x: Float, y: Float) { main.post {
         want = place(x, y)
         when (phase) {
-            0 -> { stroke = null; lifted = false; at = want; if (!busy) begin() }
+            0 -> { stroke = null; lifted = false; at = want; if (busy) waiting = true else begin() }
             2 -> { lifted = true; if (!busy) proceed() }
             else -> if (!busy) proceed()
         }
     } }
 
-    private fun begin() = send(StrokeDescription(Path().apply { moveTo(at.x, at.y) }, 0, 10, true))
+    private fun begin() { waiting = false; send(StrokeDescription(Path().apply { moveTo(at.x, at.y) }, 0, 10, true)) }
 
     private fun proceed() {
         val going = stroke ?: return
@@ -62,9 +64,9 @@ class TouchService : AccessibilityService() {
         busy = true
         stroke = next.takeIf { it.willContinue() }
         val done = object : GestureResultCallback() {
-            override fun onCompleted(g: GestureDescription?) { busy = false; if (stroke != null) proceed() else roll() }
+            override fun onCompleted(g: GestureDescription?) { busy = false; if (waiting) begin() else if (stroke != null) proceed() else roll() }
             // The owner touched the screen, which always wins.
-            override fun onCancelled(g: GestureDescription?) { busy = false; stroke = null }
+            override fun onCancelled(g: GestureDescription?) { busy = false; stroke = null; waiting = false }
         }
         if (!dispatchGesture(GestureDescription.Builder().addStroke(next).build(), done, main)) { busy = false; stroke = null }
     }

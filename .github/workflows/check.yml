@@ -139,7 +139,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with: { key: android }
       - run: apps/android/build-native.sh
-      - run: gradle --no-daemon lintRelease assembleDebug assembleRelease
+      - run: gradle --no-daemon testDebugUnitTest lintRelease assembleDebug assembleRelease
         working-directory: apps/android
       - run: ls -l apps/android/app/build/outputs/apk/*/*.apk
       - uses: actions/upload-artifact@v4
