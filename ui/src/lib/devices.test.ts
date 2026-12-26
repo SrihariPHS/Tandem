@@ -24,3 +24,9 @@ describe("the list of devices", () => {
     expect(rows([desk], listed, false, false).map((r) => r.name)).toEqual(["Desk", "Neo", "Here"]);
   });
 });
+
+it("keeps the serving Mac available and excludes this phone even with a stale address", () => {
+  const listed = [seen({ id: "d1", here: true, linked: true }), seen({ id: "p", name: "Oppo", addr: "100.64.0.6", current: true, linked: true })];
+  const oldPhone = { ...desk, id: "p", addr: "100.64.0.5" };
+  expect(rows([desk, oldPhone], listed, false, false).map(r => r.id)).toEqual(["d1"]);
+});

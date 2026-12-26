@@ -310,7 +310,13 @@ async fn devices(State(host): State<Arc<Host>>, Extension(caller): Extension<Cal
     if !here {
         authorise(&host, &caller, bearer(&headers))?;
     }
-    let list = directory(&host).await?;
+    let mut list = directory(&host).await?;
+    // Mark the caller on this copy only. The cached directory is shared by all viewers.
+    for device in &mut list {
+        if (here && device["here"] == true) || device["addr"] == caller.addr.to_string() {
+            device["current"] = true.into();
+        }
+    }
     if here || caller.linked(&host) {
         return Ok(Json(json!({"devices": list})));
     }

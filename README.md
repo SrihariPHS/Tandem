@@ -8,13 +8,15 @@ See and use your own computers and Android phones from any of your devices, over
 
 [Download the latest release](https://github.com/SrihariPHS/Tandem/releases/latest) · [Testing and platform limits](docs/STATUS.md)
 
-To update, choose **This computer → Check for updates** or scroll to the bottom of the Android device list. Tandem checks GitHub only when asked. Open the release, finish your sessions and install the download for your device. Keep your existing data folder. If Android reports a signing conflict, keep the installed app and use an update from the same signer. Uninstalling erases local pairings.
+To update, choose **This computer → Check for updates** or scroll to the bottom of the Android device list. On Android, **Automatic updates** lets you opt into checks on idle, unmetered devices. Android may ask you to approve an installation. Open the release, finish your sessions and install the download for your device. Keep your existing data folder. If Android reports a signing conflict, keep the installed app and use an update from the same signer. Uninstalling erases local pairings.
 
 ## Set it up
 
 1. Install Tailscale on the computer and the phone, and sign in to both with the same account.
 2. Open Tandem on the computer and follow the steps it shows.
 3. Choose **Add a device** and point the phone's camera at the square code.
+
+Your own device appears first under **Your devices**. Choose **Settings** on a desktop or **Sharing** on Android to manage access.
 
 Devices you add are linked: each can use the others without asking again, and every list shows which are online or offline. Unlink one on any computer and it is unlinked from all of them. Only devices signed in to your own Tailscale account can be linked.
 

@@ -9,7 +9,7 @@
   import { rows, type Row } from "./lib/devices";
   import type { Listed } from "./lib/types";
 
-  let { onopen, onpair, onshare, local }: { /** A key for this computer’s own Tandem, when it can be asked. */ local?: string; onshare: () => void; onopen: (id: string) => void; onpair: (addr: string, code?: string) => void } = $props();
+  let { onopen, onpair, onshare, local, settings = false }: { settings?: boolean; /** A key for this computer’s own Tandem, when it can be asked. */ local?: string; onshare: () => void; onopen: (id: string) => void; onpair: (addr: string, code?: string) => void } = $props();
 
   let listed = $state<Listed[]>();
   let pending = false;
@@ -53,7 +53,7 @@
   const joined = new Set<string>();
   async function join() {
     for (const d of listed ?? []) {
-      if (!d.linked || !d.tandem || !d.id || (local && d.here) || paired.get(d.id) || joined.has(d.id)) continue;
+      if (d.current || !d.linked || !d.tandem || !d.id || (local && d.here) || paired.get(d.id) || joined.has(d.id)) continue;
       joined.add(d.id);
       const p = await pair(d.addr, undefined, AbortSignal.timeout(10_000), true).catch(() => undefined);
       if (p) paired.add(p);
@@ -75,11 +75,24 @@
     if (found) onpair(found.addr, found.code);
   }
 
+  const current = $derived(listed?.find(d => d.current || (local && d.here)));
   const mine = $derived(rows(paired.list, listed, looking, !!local));
-  const unpaired = $derived((listed ?? []).filter((d) => d.tandem && d.id && !d.here && !d.linked && !paired.get(d.id)));
-  const without = $derived((listed ?? []).filter((d) => d.online && !d.tandem && !d.linked));
+  const unpaired = $derived((listed ?? []).filter((d) => d.tandem && d.id && !d.here && !d.current && !d.linked && !paired.get(d.id)));
+  const without = $derived((listed ?? []).filter((d) => !d.current && d.online && !d.tandem && !d.linked));
   const system: Record<string, string> = { macos: "Mac", macOS: "Mac", windows: "Windows", linux: "Linux", android: "Android", iOS: "iPhone or iPad" };
 </script>
+
+{#snippet selfRow()}
+  {#if current || canShare || settings}
+    <button class="device self" disabled={!settings && !canShare} onclick={onshare}>
+      <span class="glyph"><Icon name={canShare || current?.os === "iOS" || current?.os === "android" ? "phone" : "computer"} size={24} /></span>
+      <span class="text"><b>{current?.name || (canShare ? "This phone" : "This computer")}</b>
+        <span class="soft state">{#if current?.online}<i class="online" aria-hidden="true"></i>{/if}This device{current?.online ? " · Online" : ""}</span>
+      </span>
+      {#if settings || canShare}<span class="action">{settings ? "Settings" : "Sharing"}</span>{/if}
+    </button>
+  {/if}
+{/snippet}
 
 {#snippet nearby()}
   <section>
@@ -105,6 +118,7 @@
 <main class="page">
   {#if guide}<button class="link back" onclick={() => (guide = false)}>Back to your devices</button>{/if}
   <h1>{mine.length ? "Add another device" : "Use your other devices from here"}</h1>
+  {#if !guide}{@render selfRow()}{/if}
   <ol>
     <li>Open Tandem on the other device. On an Android phone, also choose to share its screen.</li>
     <li>It appears here by itself. Choose it.</li>
@@ -156,6 +170,7 @@
     {:else if looking && !listed}<span class="spin soft" role="status" aria-label="Checking your devices"></span>{/if}
   </header>
 
+  {@render selfRow()}
   {#if mine.length}
     <ul>
       {#each mine as r (r.key)}
@@ -176,13 +191,6 @@
 
   {#if unpaired.length}{@render nearby()}{/if}
 
-  {#if canShare}
-    <button class="device" onclick={onshare}>
-      <span class="glyph"><Icon name="phone" size={26} /></span>
-      <span class="text"><b>This phone</b><span class="soft">Use it from another device</span></span>
-      <Icon name="next" size={20} />
-    </button>
-  {/if}
   <footer>
     <button class="button quiet" onclick={() => (guide = true)}>Add a device</button>
     {#if mine.some(r => !r.linked)}<button class="link" onclick={() => (editing = !editing)}>{editing ? "Done" : "Edit list"}</button>{/if}
@@ -235,6 +243,9 @@
     width: 100%; display: flex; align-items: center; gap: 1rem; padding: 1.05rem 1.1rem; text-align: left;
     background: var(--surface); border-radius: var(--radius); transition: transform 120ms var(--ease);
   }
+  .device.self { background: transparent; border-color: var(--line); border-width: 1px; border-style: solid; }
+  .self:disabled { cursor: default; }
+  .action { font-size: 0.9rem; font-weight: 600; }
   .device:active { transform: scale(0.985); background: var(--sunken); }
   .glyph { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 13px; background: var(--sunken); flex: none; }
   .text { flex: 1; min-width: 0; display: grid; }

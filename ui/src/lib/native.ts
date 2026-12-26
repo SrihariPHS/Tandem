@@ -2,7 +2,8 @@
  * What the phone apps add to the page. In a browser every call quietly does
  * nothing, or uses the browser's own version.
  */
-type Ask = { do: "scan" } | { do: "share" } | { do: "awake"; on: boolean } | { do: "bars"; dark: boolean } | { do: "tap" } | { do: "copy"; text: string } | { do: "appInfo" };
+export const updateSettings = () => tell({ do: "updates" });
+type Ask = { do: "updates" } | { do: "scan" } | { do: "share" } | { do: "awake"; on: boolean } | { do: "bars"; dark: boolean } | { do: "tap" } | { do: "copy"; text: string } | { do: "appInfo" };
 
 const ios = (window as any).webkit?.messageHandlers?.tandem as { postMessage(m: Ask): Promise<unknown> } | undefined;
 const android = (window as any).TandemShell as { postMessage(m: string): void; onmessage: ((e: MessageEvent) => void) | null } | undefined;

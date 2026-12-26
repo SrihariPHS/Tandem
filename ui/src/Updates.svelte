@@ -1,7 +1,7 @@
 <script lang="ts">
   import { version } from "../../apps/desktop/tauri.conf.json";
   import { checkUpdate, releases } from "./lib/updates";
-  import { canShare } from "./lib/native";
+  import { canShare, updateSettings } from "./lib/native";
   let status = $state<"idle" | "checking" | "done" | "failed">("idle");
   let update = $state<string | null>(null);
   async function check() {
@@ -18,6 +18,7 @@
     <span class="soft">Tandem {version}</span>
     <button class="link" disabled={status === "checking"} onclick={check}>{status === "checking" ? "Checking…" : status === "idle" ? "Check for updates" : "Check again"}</button>
   </div>
+  {#if canShare}<button class="link" onclick={updateSettings}>Automatic updates</button>{/if}
   <p role="status">
     {#if status === "failed"}
       Couldn’t reach GitHub.

@@ -8,7 +8,7 @@ const note = (d: Listed) =>
   : "Online, but Tandem isn’t open there";
 
 /** Everything you can use from here, and whether it is on. `listed` is missing until a device has answered. */
-export function rows(paired: Paired[], listed: Listed[] | undefined, looking: boolean, hideHere: boolean): Row[] {
+export function rows(paired: Paired[], listed: Listed[] | undefined, looking: boolean, local: boolean): Row[] {
   const find = (id: string | undefined, addr: string) => listed?.find((d) => (id && d.id === id) || d.addr === addr);
   const about = (d: Listed | undefined): Pick<Row, "state" | "note" | "linked"> => ({
     linked: !!d?.linked,
@@ -22,5 +22,5 @@ export function rows(paired: Paired[], listed: Listed[] | undefined, looking: bo
   return [
     ...mine,
     ...others.map((d) => ({ key: d.addr, ...(d.id ? { id: d.id } : {}), name: d.name, os: d.os, addr: d.addr, paired: false, ...about(d) })),
-  ].filter((r) => !(hideHere && listed?.some((d) => d.here && d.addr === r.addr)));
+  ].filter((r) => !listed?.some((d) => (d.current || (local && d.here)) && (d.addr === r.addr || (d.id && d.id === r.id))));
 }

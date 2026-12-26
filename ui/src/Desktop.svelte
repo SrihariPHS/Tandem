@@ -39,7 +39,7 @@
   {:else if pairing}
     <Pair {token} addr={pairing.addr} code={pairing.code} onpaired={view} onback={() => (pairing = undefined)} />
   {:else}
-    <Home local={token} onshare={() => {}} onopen={view} onpair={(addr, code) => (pairing = { addr, ...(code ? { code } : {}) })} />
+    <Home local={token} onshare={() => { chosen = true; side = "here"; }} settings onopen={view} onpair={(addr, code) => (pairing = { addr, ...(code ? { code } : {}) })} />
   {/if}
 {/if}
 

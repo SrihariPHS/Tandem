@@ -38,7 +38,7 @@
     if (!token) return;
     go({ at: "share", token });
     // The computers already linked with this phone may use it while it is shared.
-    const devices = (await Promise.any(paired.list.map(listDevices)).catch(() => [])).filter((d) => d.linked);
+    const devices = (await Promise.any(paired.list.map(listDevices)).catch(() => [])).filter((d) => d.linked && !d.current);
     if (devices.length) await call("127.0.0.1", "/api/admin/do", { token, body: { do: "link", devices: devices.map(({ id, name, os, addr }) => ({ id: id ?? "", name, os, addr })) } }).catch(() => {});
   }
 
