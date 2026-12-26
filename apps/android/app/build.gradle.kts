@@ -8,8 +8,8 @@ android {
         applicationId = "com.srihari.tandem.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 3
-        versionName = "2.0.2"
+        versionCode = 5
+        versionName = "2.0.4"
         ndk { abiFilters += "arm64-v8a" }
     }
     buildTypes {
