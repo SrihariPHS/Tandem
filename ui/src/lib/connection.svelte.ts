@@ -231,9 +231,13 @@ export class Connection {
   showDisplay(id: number) { this.#say({ t: "display", id }); }
 
   input(e: InputEvent) {
-    if (e.k === "move") {
+    // Movement is deliberately lossy for low latency. Button edges are stateful
+    // and must stay ordered, or a phone tap can lose its down or up event.
+    if (e.k === "move" || e.k === "scroll") {
       if (this.#moves?.readyState === "open") this.#moves.send(JSON.stringify({ ...e, n: ++this.#n }));
-    } else if (this.#keys?.readyState === "open") this.#keys.send(JSON.stringify(e));
+    } else if (this.#keys?.readyState === "open") {
+      this.#keys.send(JSON.stringify(e));
+    }
   }
 
   /** For measurements only. */

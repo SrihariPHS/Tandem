@@ -97,7 +97,10 @@
     showing = true;
     stale = false;
     // Said once, to someone holding the phone upright in front of a wide screen.
-    if (innerWidth < 500 && innerHeight > innerWidth && video.videoWidth > video.videoHeight && !localStorage.getItem("tandem.turned")) {
+    if (!desk && !phone && !localStorage.getItem("tandem.touchHint")) {
+      localStorage.setItem("tandem.touchHint", "1");
+      toast = "Tap once to click. Hold and drag to move.";
+    } else if (innerWidth < 500 && innerHeight > innerWidth && video.videoWidth > video.videoHeight && !localStorage.getItem("tandem.turned")) {
       localStorage.setItem("tandem.turned", "1");
       toast = "Turn your phone sideways for a bigger picture, or pinch to zoom in.";
     }
